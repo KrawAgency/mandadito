@@ -1860,10 +1860,13 @@ function listaRenderItems() {
     animation: 150, delay: 280, delayOnTouchOnly: true, touchStartThreshold: 6,
     ghostClass: 'hueco', chosenClass: 'arrastre',
     onStart: function() { listaArrastrando = true; if (navigator.vibrate) navigator.vibrate(15); },
-    onEnd: function(evt) {
+    onEnd: function() {
       listaArrastrando = false;
-      activos.splice(evt.newIndex, 0, activos.splice(evt.oldIndex, 1)[0]);
-      listaItems = activos.concat(listos);
+      // Sobre la lista de ahora: el otro teléfono pudo cambiarla mientras se arrastraba
+      var ids = Array.from(ordenable.children).map(function(f) { return f.dataset.id; });
+      function lugar(i) { var n = ids.indexOf(String(i.id)); return n < 0 ? ids.length : n; }
+      listaItems = listaItems.filter(function(i) { return !i.checked; }).sort(function(a, b) { return lugar(a) - lugar(b); })
+        .concat(listaItems.filter(function(i) { return i.checked; }));
       listaItems.forEach(function(it, n) {
         if (it.orden !== n) { it.orden = n; listaGuardar(it); }
       });
