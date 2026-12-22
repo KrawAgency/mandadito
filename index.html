@@ -1373,12 +1373,26 @@ function listaNormalizar(texto) {
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 }
 
-// Palabras completas, sin plural: "Tomates" y "Tomate" quedan igual
+// Nombres intercambiables: buscar uno encuentra también los otros.
+// Cada grupo en minúsculas, sin acentos y en singular.
+var SINONIMOS = [['tomate', 'jitomate']];
+
+function sinPlural(p) {
+  if (p.length > 3) p = p.replace(/s$/, '');
+  if (p.length > 4) p = p.replace(/e$/, '');
+  return p;
+}
+
+// El grupo de sinónimos de una palabra, o solo ella si no tiene
+function sinonimosDe(p) {
+  var raiz = sinPlural(p);
+  return SINONIMOS.find(function(g) { return g.some(function(s) { return sinPlural(s) === raiz; }); }) || [p];
+}
+
+// Palabras completas, sin plural: "Tomates", "Tomate" y "Jitomate" quedan igual
 function palabrasDe(texto) {
   return listaNormalizar(texto).split(/[^a-z0-9]+/).filter(Boolean).map(function(p) {
-    if (p.length > 3) p = p.replace(/s$/, '');
-    if (p.length > 4) p = p.replace(/e$/, '');
-    return p;
+    return sinPlural(sinonimosDe(p)[0]);
   });
 }
 
@@ -1387,7 +1401,9 @@ function palabrasDe(texto) {
 function coincide(texto, consulta) {
   var enTexto = listaNormalizar(texto).split(/[^a-z0-9]+/);
   return listaNormalizar(consulta).split(/[^a-z0-9]+/).filter(Boolean).every(function(q) {
-    return enTexto.some(function(p) { return p.indexOf(q) === 0; });
+    return enTexto.some(function(p) {
+      return p.indexOf(q) === 0 || sinonimosDe(p).some(function(s) { return s.indexOf(q) === 0; });
+    });
   });
 }
 
@@ -1519,12 +1535,13 @@ function listaElegir(id, n) {
 // Genera sugerencias para el dropdown
 function listaGenerarSugerencias(texto) {
   if (listaNormalizar(texto).trim().length < 2) return [];
-  var idx = indicePrecios(), q = palabrasDe(texto)[0] || '';
+  var primera = function(t) { return listaNormalizar(t).split(/[^a-z0-9]+/).filter(Boolean)[0] || ''; };
+  var idx = indicePrecios(), q = primera(texto);
   return Object.keys(idx).map(function(k) { return idx[k]; })
     .filter(function(p) { return coincide(p.producto, texto); })
     .sort(function(a, b) {
       // Primero los que empiezan con lo escrito, luego lo que más se compra
-      var ia = a.palabras[0].indexOf(q) === 0, ib = b.palabras[0].indexOf(q) === 0;
+      var ia = coincide(primera(a.producto), q), ib = coincide(primera(b.producto), q);
       return (ib - ia) || b.compras - a.compras || a.producto.localeCompare(b.producto, 'es');
     })
     .slice(0, 8)
