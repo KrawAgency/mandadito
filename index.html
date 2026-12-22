@@ -2653,7 +2653,7 @@ function dudasRender() {
   }
   cont.innerHTML = '<p class="intro">Dime qué es cada uno. Lo demás de esos tickets ya está guardado.</p>' +
     '<datalist id="dudas-productos">' + nombresConocidos().map(function(n) { return '<option value="' + esc(n) + '">'; }).join('') + '</datalist>' +
-    ids.sort(function(a, b) { return (DUDAS[b].fecha || '').localeCompare(DUDAS[a].fecha || ''); }).map(dudaHTML).join('');
+    ids.sort(function(a, b) { return fechaISO(DUDAS[b].fecha).localeCompare(fechaISO(DUDAS[a].fecha)); }).map(dudaHTML).join('');
 }
 
 function dudaHTML(id) {
@@ -2719,14 +2719,15 @@ function dudaResponderOtro(id) {
 function dudaVerFoto(id, btn) {
   var cont = document.getElementById('duda-foto-' + id);
   var foto = (DUDAS[id].fotos || [])[0];
-  if (!cont || !foto) return;
+  if (!cont) return;
+  if (!foto) { toast('Este ticket no tiene foto'); return; }
   btn.textContent = 'Cargando…';
   window._fbGet('pipeline/imagenes/' + foto).then(function(d) {
     var imgs = (d && d.imagenes) || [];
     cont.innerHTML = imgs.map(function(b64) { return '<img class="duda-img" src="data:image/jpeg;base64,' + b64 + '" alt="Foto del ticket">'; }).join('') ||
       '<small>Este ticket no tiene foto.</small>';
     btn.style.display = 'none';
-  });
+  }).catch(function() { btn.textContent = 'No se pudo abrir. Toca para reintentar.'; });
 }
 
 
@@ -2758,7 +2759,9 @@ cargarDatos()
       actualizarSeccion(tabActivo);
     }
     // Solo el conteo para la pestaña; las fotos se bajan al pedirlas
-    return dudasCargar().then(function() { if (tabActivo === 'dudas') dudasRender(); });
+    return dudasCargar().then(function() {
+      if (tabActivo === 'dudas' || (tabActivo === 'tickets' && dudasAbiertas().length)) actualizarSeccion(tabActivo);
+    });
   })
   .catch(function(err) {
     console.error('cargarDatos error:', err);
