@@ -13,6 +13,7 @@
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
   import { getDatabase, ref, onValue, set } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+  import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 
   const firebaseConfig = {
     apiKey: "AIzaSyDkPuXF9YnKDWcserGgR0S2guPbaXgghwc",
@@ -28,8 +29,21 @@
   const db  = getDatabase(app);
   const listaRef = ref(db, 'lista');
 
+  // Sesión de Google. Mientras las reglas de Firebase sigan abiertas no hace
+  // falta entrar; al cerrarlas, la app pide la cuenta sola (ver CUENTA).
+  const auth = getAuth(app);
+  // Esperar a que recuerde la sesión antes de leer; sin señal no se atora
+  await Promise.race([auth.authStateReady(), new Promise(r => setTimeout(r, 3000))]).catch(() => {});
+  window._fbUsuario = () => auth.currentUser && auth.currentUser.email;
+  window._fbEntrar = () => {
+    const google = new GoogleAuthProvider();
+    google.setCustomParameters({ prompt: 'select_account' });
+    return signInWithPopup(auth, google);
+  };
+  window._fbSalir = () => signOut(auth);
+
   // Expone funciones al scope global para que el resto del HTML las use
-  window._fbListen = (cb) => onValue(listaRef, snap => cb(snap.val()));
+  window._fbListen = (cb, error) => onValue(listaRef, snap => cb(snap.val()), error);
 
   // Lectura one-time de cualquier nodo
   window._fbGet = (nodo) => new Promise((res, rej) => {
@@ -416,6 +430,9 @@
   .cat-precio { display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:13.5px; cursor:pointer; padding:3px 0; }
   .cat-precio b { font-weight:900; }
   .cat-mejor b { color:var(--green); }
+  .cuenta-overlay { position:fixed; inset:0; z-index:9999; background:var(--bg); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:24px; text-align:center; }
+  .cuenta-titulo { font-size:20px; font-weight:900; }
+  .cuenta-texto { font-size:14.5px; color:var(--text2); max-width:320px; line-height:1.5; }
   .cambio { font-size:12px; font-weight:800; white-space:nowrap; }
   .cambio.sube { color:var(--red); }
   .cambio.baja { color:var(--green); }
@@ -665,7 +682,7 @@ var DATOS_EN  = null;   // de cuándo es la copia, mientras no lleguen los nuevo
 
 function conexionPintar() {
   var el = document.getElementById('header-sub');
-  if (!el) return;
+  if (!el || !arrancado) return;   // todavía dice "cargando…"
   var pend = Object.keys(listaPend).length;
   if (CONECTADO === false) {
     el.textContent = '📴 sin señal' + (pend ? ' · ' + pend + (pend === 1 ? ' cambio' : ' cambios') + ' por enviar' : DATOS_EN ? ' · datos del ' + fechaBonita(new Date(DATOS_EN).toLocaleDateString('sv')) : '');
@@ -686,6 +703,47 @@ function conexionVigilar() {
       conexionPintar();
     });
   })();
+}
+
+// ── CUENTA ───────────────────────────────────────────────────
+function sinPermiso(e) { return /permission.denied/i.test((e && (e.code || '')) + ' ' + (e && e.message)); }
+
+// Pantalla de entrada: sale sola cuando Firebase niega el acceso
+function cuentaPedir() {
+  if (document.getElementById('cuenta-overlay')) return;
+  var correo = window._fbUsuario && window._fbUsuario();
+  var o = document.createElement('div');
+  o.id = 'cuenta-overlay';
+  o.className = 'cuenta-overlay';
+  o.innerHTML = '<img src="logo-icono.png" alt="" width="72" height="72">' +
+    '<div class="cuenta-titulo">' + (correo ? 'Esta cuenta no tiene acceso' : 'Entra para ver tu mandadito') + '</div>' +
+    '<div class="cuenta-texto">' + (correo ? esc(correo) + ' no está en la lista de quienes pueden usarlo.' : 'La lista y los tickets son privados. Solo se entra una vez en cada teléfono.') + '</div>' +
+    '<button class="edit-btn-save" onclick="cuentaEntrar()">' + (correo ? 'Usar otra cuenta' : 'Entrar con Google') + '</button>';
+  document.body.appendChild(o);
+}
+
+function cuentaEntrar() {
+  if (!window._fbEntrar) { toast('Todavía no hay conexión'); return; }
+  window._fbEntrar().then(function() { location.reload(); }).catch(function(e) {
+    if (/popup-closed|cancelled-popup/.test(e.code)) return;
+    alert(/operation-not-allowed|configuration-not-found/.test(e.code) ? 'Falta activar la entrada con Google en Firebase.'
+      : /unauthorized-domain/.test(e.code) ? 'Falta autorizar este sitio en Firebase (Authentication › Settings › Authorized domains).'
+      : /popup-blocked/.test(e.code) ? 'El navegador bloqueó la ventana de Google. Permítela e intenta otra vez.'
+      : 'No se pudo entrar: ' + e.message);
+  });
+}
+
+function cuentaSalir() {
+  if (!confirm('¿Salir de la cuenta en este teléfono?')) return;
+  ['datos', 'lista', 'listaPend'].forEach(function(k) { localStorage.removeItem(k); });
+  window._fbSalir().then(function() { location.reload(); });
+}
+
+function cuentaHTML() {
+  var correo = window._fbUsuario && window._fbUsuario();
+  return '<div class="cat-card"><div class="cat-nombre">🔐 Cuenta</div>' +
+    '<div class="tk-item-det" style="font-size:13.5px;margin:4px 0 10px">' + (correo ? 'Entraste como ' + esc(correo) + '.' : 'Sin entrar.') + '</div>' +
+    (correo ? '<button class="icon-btn" onclick="cuentaSalir()">Salir</button>' : '<button class="icon-btn" onclick="cuentaEntrar()">Entrar con Google</button>') + '</div>';
 }
 
 // La lista se guarda sin señal; corregir registros y tickets, no.
@@ -1047,7 +1105,7 @@ function renderTablaResumen() {
 function renderTablaGuia() {
   return '<div class="tk-lista">' + GUIA.map(function(g) {
     return '<div class="cat-card"><div class="cat-nombre">' + g.pregunta + '</div><div class="tk-item-det" style="font-size:13.5px;margin-top:4px">' + g.respuesta + '</div></div>';
-  }).join('') + '</div>';
+  }).join('') + cuentaHTML() + '</div>';
 }
 
 // ── Opciones de tiendas para el selector ──
@@ -1527,7 +1585,10 @@ function listaEnviar(k) {
     delete listaPend[k];
     localGuardar('listaPend', listaPend);
     conexionPintar();
-  }).catch(function(e) { toast('No se guardó: ' + e.message); });
+  }).catch(function(e) {
+    // Se queda en listaPend y se envía al volver a abrir (o al entrar)
+    if (sinPermiso(e)) cuentaPedir(); else toast('No se guardó: ' + e.message);
+  });
 }
 
 function listaNuevo(nombre) {
@@ -1754,6 +1815,8 @@ function listaIniciarSync() {
       .sort(function(a, b) { return a.orden - b.orden; });
     localGuardar('lista', listaItems);
     listaPintar();
+  }, function(e) {
+    if (sinPermiso(e)) cuentaPedir();
   });
 }
 
@@ -3023,6 +3086,7 @@ cargarDatos()
   })
   .catch(function(err) {
     console.error('cargarDatos error:', err);
+    if (sinPermiso(err)) { cuentaPedir(); return; }
     if (arrancado) return;   // ya se ve la copia guardada
     var ol = document.getElementById('loading-overlay');
     if (ol) ol.innerHTML =

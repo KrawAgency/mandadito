@@ -7,7 +7,7 @@ const VERSION = 'mandadito-v1';
 const PROPIOS = ['./', 'manifest.json', 'icon-192.png', 'logo-icono.png', 'logo-texto.png', 'logo-texto-claro.png'];
 const SDK = 'https://www.gstatic.com/firebasejs/10.12.0/';
 const EXTERNOS = [
-  SDK + 'firebase-app.js', SDK + 'firebase-database.js',
+  SDK + 'firebase-app.js', SDK + 'firebase-database.js', SDK + 'firebase-auth.js',
   'https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.2/Sortable.min.js',
   'https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&display=swap',
 ];

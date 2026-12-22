@@ -2,12 +2,18 @@
 comun.py - Piezas compartidas del pipeline de Mandadito
 
 Configuración, acceso a Firebase por REST, respaldo, fechas y normalización
-de texto. Solo librería estándar (Pillow solo lo usa preparar.py).
+de texto. Solo librería estándar (Pillow solo lo usa preparar.py, y cryptography
+solo hace falta cuando existe la clave de Firebase).
 """
 
+import base64
 import json
+import os
 import re
+import time
 import unicodedata
+import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +24,9 @@ BASE_URL = "https://compras-visor-default-rtdb.firebaseio.com"
 ENTRADA = Path(r"C:\GoogleDrive\Tickets-compras")
 PROCESO = Path(r"C:\dev\mandadito-proceso")
 RESPALDOS = PROCESO / "respaldos"
+# Cuenta de servicio de Firebase (JSON). Nunca va en el repo. Si no existe, se
+# lee y escribe sin identificarse, que solo funciona con las reglas abiertas.
+CLAVE = Path(os.environ.get("MANDADITO_CLAVE") or PROCESO / "clave-firebase.json")
 
 # Misma lista que CONFIG_TIENDAS en index.html, más las que ya existen en datos.
 TIENDAS = {
@@ -47,16 +56,70 @@ NODOS_DATOS = ("tickets", "catalogo", "sesiones", "codigos", "equivalencias")
 # --- Firebase ----------------------------------------------------------------
 
 
+_token = {"valor": None, "vence": 0}
+
+
+def _firmar(cuenta, ahora):
+    """JWT firmado con la cuenta de servicio, para cambiarlo por un token de Google."""
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding
+
+    def b64(b):
+        return base64.urlsafe_b64encode(b).rstrip(b"=")
+
+    cabeza = b64(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
+    cuerpo = b64(json.dumps({
+        "iss": cuenta["client_email"], "aud": cuenta["token_uri"],
+        "scope": "https://www.googleapis.com/auth/firebase.database https://www.googleapis.com/auth/userinfo.email",
+        "iat": ahora, "exp": ahora + 3600,
+    }).encode())
+    llave = serialization.load_pem_private_key(cuenta["private_key"].encode(), None)
+    firma = llave.sign(cabeza + b"." + cuerpo, padding.PKCS1v15(), hashes.SHA256())
+    return (cabeza + b"." + cuerpo + b"." + b64(firma)).decode()
+
+
+def _autorizacion():
+    if not CLAVE.exists():
+        return {}
+    if time.time() > _token["vence"] - 120:
+        cuenta = json.loads(CLAVE.read_text(encoding="utf-8"))
+        datos = urllib.parse.urlencode({
+            "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+            "assertion": _firmar(cuenta, int(time.time())),
+        }).encode()
+        with urllib.request.urlopen(cuenta["token_uri"], data=datos, timeout=30) as r:
+            d = json.loads(r.read())
+        _token.update(valor=d["access_token"], vence=time.time() + d["expires_in"])
+    return {"Authorization": f"Bearer {_token['valor']}"}
+
+
+def base_abierta():
+    """True si cualquiera puede leer la base sin identificarse."""
+    try:
+        urllib.request.urlopen(f"{BASE_URL}/sesiones.json?shallow=true", timeout=30).close()
+        return True
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return False
+        raise
+
+
 def _pedir(metodo, ruta, valor=None):
     url = f"{BASE_URL}/{ruta}.json"
     data = None
-    headers = {}
+    headers = _autorizacion()
     if valor is not None:
         data = json.dumps(valor, ensure_ascii=False).encode("utf-8")
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, method=metodo, headers=headers)
-    with urllib.request.urlopen(req, timeout=60) as r:
-        cuerpo = r.read().decode("utf-8")
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            cuerpo = r.read().decode("utf-8")
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403) and not CLAVE.exists():
+            raise SystemExit(f"Firebase pide identificarse y no está la clave: {CLAVE}\n"
+                             "Pasos en docs/SEGURIDAD.md del repo.") from None
+        raise
     return json.loads(cuerpo) if cuerpo else None
 
 

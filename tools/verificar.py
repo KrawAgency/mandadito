@@ -11,7 +11,7 @@ en pipeline/. Sale con código 1 si hay algo que revisar.
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
-from comun import TIENDAS, get
+from comun import TIENDAS, base_abierta, get
 
 # Diferencias ya explicadas: no son errores.
 CONOCIDAS = {"s_20260105_203443": "accesorio devuelto; Fernando pidió no contarlo"}
@@ -49,6 +49,8 @@ def main():
           f"Dudas abiertas: {len(p.get('preguntas') or {})}")
     for f in fallas:
         print(f"  [revisar] {f}")
+    if base_abierta():
+        print("  [aviso] la base sigue abierta: cualquiera con la dirección la lee y la escribe (docs/SEGURIDAD.md)")
     print("Todo en orden." if not fallas else f"{len(fallas)} cosas por revisar.")
     sys.exit(1 if fallas else 0)
 
