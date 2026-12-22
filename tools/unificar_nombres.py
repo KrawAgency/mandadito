@@ -86,6 +86,8 @@ def armar(mapa, d, etiqueta):
     grupos = {}
     for k, c in d["catalogo"].items():
         nuevo = renombra(f"catalogo/{k}", c)
+        if "SIN IDENTIFICAR" in nuevo["producto"].upper():   # no se sabe si son lo mismo
+            continue
         grupos.setdefault((clave_producto(nuevo["producto"]), nuevo.get("tienda")), []).append((k, nuevo))
     repetidas = []
     for filas in grupos.values():
@@ -95,7 +97,7 @@ def armar(mapa, d, etiqueta):
         filas.sort(key=lambda f: (bool(f[1].get("codigo")), f[0].startswith("c_"), f[0]))
         for k, c in filas[:-1]:
             repetidas.append((c["producto"], c["tienda"], c["precio"], filas[-1][1]["precio"]))
-            for ruta in [r for r in cambios if r.startswith((f"catalogo/{k}/", f"{archivo}/nombres/catalogo/{k}"))]:
+            for ruta in [r for r in (f"catalogo/{k}/producto", f"{archivo}/nombres/catalogo/{k}") if r in cambios]:
                 del cambios[ruta]
             cambios[f"{archivo}/catalogo/{k}"] = d["catalogo"][k]
             cambios[f"catalogo/{k}"] = None

@@ -12,7 +12,7 @@
 <title>🛒 Mandadito</title>
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-  import { getDatabase, ref, onValue, set, remove } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+  import { getDatabase, ref, onValue, set } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 
   const firebaseConfig = {
     apiKey: "AIzaSyDkPuXF9YnKDWcserGgR0S2guPbaXgghwc",
@@ -29,15 +29,16 @@
   const listaRef = ref(db, 'lista');
 
   // Expone funciones al scope global para que el resto del HTML las use
-  window._fbSet    = (items) => set(listaRef, items);
-  window._fbRemove = () => remove(listaRef);
   window._fbListen = (cb) => onValue(listaRef, snap => cb(snap.val()));
 
   // Lectura one-time de cualquier nodo
   window._fbGet = (nodo) => new Promise((res, rej) => {
     const r = ref(db, nodo);
-    onValue(r, snap => res(snap.val()), { onlyOnce: true });
+    onValue(r, snap => res(snap.val()), rej, { onlyOnce: true });
   });
+
+  // Avisa cada vez que se conecta o se pierde la señal
+  window._fbConexion = (cb) => onValue(ref(db, '.info/connected'), snap => cb(!!snap.val()));
 
   // Escritura en cualquier nodo
   window._fbWrite = (nodo, data) => set(ref(db, nodo), data);
@@ -240,6 +241,15 @@
   .lprecio-monto { font-family:inherit; font-size: 16px; font-weight: 700; color: var(--accent); }
   .lprecio-monto.lprecio-es-mejor { color: var(--green); }
   .lprecio-nota { font-size: 12px; color: var(--text3); margin-top: 1px; }
+  .lista-vistas { display: flex; gap: 4px; background: var(--surface2); border-radius: 10px; padding: 4px; margin: 14px 0 10px; }
+  .lista-vistas button { flex: 1; border: none; background: none; color: var(--text2); font-size: 13.5px; font-weight: 700; padding: 8px; border-radius: 8px; cursor: pointer; }
+  .lista-vistas button.activa { background: var(--surface); color: var(--accent-dark); box-shadow: var(--sombra); }
+  .lgrupo { display: flex; align-items: center; gap: 8px; padding: 12px 2px 2px; font-size: 14px; }
+  .lgrupo .lprecio-dot { width: 9px; height: 9px; }
+  .lgrupo span { color: var(--text3); font-size: 13px; }
+  .lgrupo .lgrupo-monto { margin-left: auto; color: var(--text2); font-weight: 700; }
+  .lgrupo-total { text-align: right; font-size: 14px; color: var(--text2); padding: 8px 2px; }
+  .lgrupo-total b { font-size: 18px; color: var(--accent); margin-left: 6px; }
   .litem-detalle { display: block; font-size: 12px; color: var(--text3); line-height: 1.3; }
   .litem-cual { background: none; border: 1px solid var(--warn); color: var(--warn); border-radius: 10px; font-size: 12px; font-weight: 700; padding: 3px 9px; cursor: pointer; flex-shrink: 0; }
   .litem-ops { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
@@ -365,9 +375,11 @@
   .seccion-bloque.activa { display:block !important; }
   
   /* Botón limpiar lista */
-  .lista-clear-btn { background: transparent; border: 1px solid var(--border); color: var(--text3); padding: 5px 13px; border-radius: 8px; font-family:inherit; font-size: 11px; cursor: pointer; transition: all 0.2s; }
+  .lista-clear-btn { white-space: nowrap; background: transparent; border: 1px solid var(--border); color: var(--text3); padding: 5px 13px; border-radius: 8px; font-family:inherit; font-size: 11px; cursor: pointer; transition: all 0.2s; }
   .lista-clear-btn:hover { border-color: var(--red); color: var(--red); }
 
+  .lista-layout.por-tienda { grid-template-columns: 1fr; }
+  .lista-layout.por-tienda .ruta-box { display: none; }
   @media (max-width: 680px) {
     .lista-layout { grid-template-columns: 1fr; }
     .ruta-box { position: static; }
@@ -530,7 +542,7 @@ const GUIA = [
   { pregunta: '📸 Tickets', respuesta: 'Tómale foto al ticket completo y súbela a la carpeta Tickets-compras de Drive. Si es largo, en varias fotos seguidas.' },
   { pregunta: '💻 En la laptop', respuesta: 'Claude Code lee las fotos, empata cada renglón con el catálogo, valida contra el total y guarda el ticket. No tienes que revisar tickets.' },
   { pregunta: '❓ Dudas', respuesta: 'Solo cuando un renglón puede ser varias cosas (¿MILANESA de pollo o de res?) te pregunta ahí. Un toque y listo; la respuesta se aprende para la próxima.' },
-  { pregunta: '🛒 Lista', respuesta: 'La lista compartida. Cada producto muestra su último precio en la tienda donde conviene. Si escribes algo general (Aguacate), toma el que más compran; tócalo para elegir otro.' },
+  { pregunta: '🛒 Lista', respuesta: 'La lista compartida; también abre sin señal. Cada producto muestra su último precio en la tienda donde conviene. Si escribes algo general (Aguacate), toma el que más compran; tócalo para elegir otro.' },
   { pregunta: '🔒 Datos de pago', respuesta: 'No se guardan tarjeta, afiliación, autorización ni RFC, y esa parte de la foto se tapa antes de subirla.' },
   { pregunta: '✏️ Corregir', respuesta: 'Toca cualquier artículo en Tickets o Catálogo para editarlo.' },
 ];
@@ -573,48 +585,99 @@ function setLoadingMsg(msg, pct) {
   if (bar) bar.style.width = pct + '%';
 }
 
+// Convierte lo que viene de Firebase (o de la copia del teléfono) en TICKETS, CATALOGO y SESIONES
+function datosPoner(raw) {
+  function filas(nodo, campo) {
+    return Object.keys(nodo || {}).filter(function(k) { return nodo[k] && nodo[k][campo]; })
+      .map(function(k) { return Object.assign({ _key: k }, nodo[k]); });
+  }
+  TICKETS  = filas(raw.tickets, 'producto');
+  CATALOGO = filas(raw.catalogo, 'producto');
+  SESIONES = filas(raw.sesiones, 'tienda');
+  // Lo más reciente primero. Las fechas vienen como DD/MM/AAAA y
+  // compararlas como texto las desordenaba.
+  TICKETS.sort(function(a, b) {
+    return fechaISO(b.fecha).localeCompare(fechaISO(a.fecha)) ||
+      (a.sesion || a.tienda).localeCompare(b.sesion || b.tienda);
+  });
+  SESIONES.sort(function(a, b) { return fechaISO(b.fecha).localeCompare(fechaISO(a.fecha)); });
+  preciosInvalidar();
+}
+
+// Lo que se guarda en este teléfono, para abrir sin señal
+function localLeer(clave, defecto) {
+  try { return JSON.parse(localStorage.getItem(clave)) || defecto; } catch (e) { return defecto; }
+}
+function localGuardar(clave, valor) {
+  try { localStorage.setItem(clave, JSON.stringify(valor)); } catch (e) { console.warn('Sin espacio para la copia local', e); }
+}
+
+function datosGuardarLocal() {
+  function nodo(filas) {
+    var o = {};
+    filas.forEach(function(f) { if (f._key) { o[f._key] = Object.assign({}, f); delete o[f._key]._key; } });
+    return o;
+  }
+  localGuardar('datos', { en: Date.now(), tickets: nodo(TICKETS), catalogo: nodo(CATALOGO), sesiones: nodo(SESIONES) });
+}
+
+// Llamar después de cambiar TICKETS, CATALOGO o SESIONES en memoria
+function datosCambiaron() {
+  preciosInvalidar();
+  datosGuardarLocal();
+}
+
 function cargarDatos() {
   setLoadingMsg('Conectando con Firebase...', 10);
-
   return new Promise(function(resolve, reject) {
     function intentar() {
       if (!window._fbGet) { setTimeout(intentar, 100); return; }
       setLoadingMsg('Cargando datos...', 40);
-
-      Promise.all([
-        window._fbGet('tickets'),
-        window._fbGet('catalogo'),
-        window._fbGet('sesiones'),
-      ]).then(function(resultados) {
-        var rawTickets  = resultados[0];
-        var rawCatalogo = resultados[1];
-        var rawSesiones = resultados[2];
-
-       TICKETS = rawTickets
-          ? Object.entries(rawTickets).filter(function(e) { return e[1] && e[1].producto; }).map(function(e) { return Object.assign({_key: e[0]}, e[1]); })
-          : [];
-        CATALOGO = rawCatalogo
-          ? Object.entries(rawCatalogo).filter(function(e) { return e[1] && e[1].producto; }).map(function(e) { return Object.assign({_key: e[0]}, e[1]); })
-          : [];
-        SESIONES = rawSesiones
-          ? Object.entries(rawSesiones).filter(function(e) { return e[1] && e[1].tienda; }).map(function(e) { return Object.assign({_key: e[0]}, e[1]); })
-          : [];
-
-        // Lo más reciente primero. Las fechas vienen como DD/MM/AAAA y
-        // compararlas como texto las desordenaba.
-        TICKETS.sort(function(a, b) {
-          return fechaISO(b.fecha).localeCompare(fechaISO(a.fecha)) ||
-            (a.sesion || a.tienda).localeCompare(b.sesion || b.tienda);
-        });
-        SESIONES.sort(function(a, b) { return fechaISO(b.fecha).localeCompare(fechaISO(a.fecha)); });
-
-        preciosInvalidar();
+      Promise.all(['tickets', 'catalogo', 'sesiones'].map(window._fbGet)).then(function(r) {
+        datosPoner({ tickets: r[0], catalogo: r[1], sesiones: r[2] });
+        datosGuardarLocal();
         setLoadingMsg('Listo', 100);
         resolve();
       }).catch(reject);
     }
     intentar();
   });
+}
+
+// ── CONEXIÓN ─────────────────────────────────────────────────
+var CONECTADO = null;   // null: todavía no se sabe
+var DATOS_EN  = null;   // de cuándo es la copia, mientras no lleguen los nuevos
+
+function conexionPintar() {
+  var el = document.getElementById('header-sub');
+  if (!el) return;
+  var pend = Object.keys(listaPend).length;
+  if (CONECTADO === false) {
+    el.textContent = '📴 sin señal' + (pend ? ' · ' + pend + (pend === 1 ? ' cambio' : ' cambios') + ' por enviar' : DATOS_EN ? ' · datos del ' + fechaBonita(new Date(DATOS_EN).toLocaleDateString('sv')) : '');
+  } else {
+    el.textContent = SESIONES.length + ' tickets · ' + TICKETS.length + ' artículos';
+  }
+}
+
+function conexionVigilar() {
+  // Al abrir siempre empieza desconectado: se espera un momento antes de decirlo
+  var aviso = setTimeout(function() { if (CONECTADO === null) { CONECTADO = false; conexionPintar(); } }, 5000);
+  (function esperar() {
+    if (!window._fbConexion) { setTimeout(esperar, 200); return; }
+    window._fbConexion(function(si) {
+      if (!si && CONECTADO === null) return;
+      clearTimeout(aviso);
+      CONECTADO = si;
+      conexionPintar();
+    });
+  })();
+}
+
+// La lista se guarda sin señal; corregir registros y tickets, no.
+function haySenal() {
+  if (window._fbWrite && CONECTADO !== false) return true;
+  alert('No hay señal. La lista sí se puede usar, pero esto guárdalo cuando tengas conexión.');
+  return false;
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -984,10 +1047,15 @@ function exportarCSV() {
 // ══════════════════════════════════════════════════════════════
 // MÓDULO: LISTA DE COMPRAS
 // Lee directamente de TICKETS y CATALOGO — sin duplicar datos.
-// Estado vive en memoria (sesión); se limpia al recargar.
+// Cada artículo se guarda por separado en lista/{clave}, para que dos teléfonos
+// puedan tacharlos a la vez. Lo que se cambia sin señal queda en listaPend
+// (guardado en el teléfono) y se envía al reconectar.
 // ══════════════════════════════════════════════════════════════
 
-var listaItems      = [];   // [{ id, nombre, expandido, checked }]
+var listaItems      = localLeer('lista', []);      // [{ _k, id, nombre, checked, orden }]
+var listaPend       = localLeer('listaPend', {});  // { clave: artículo o null (borrado) } sin confirmar
+var listaAbiertos   = {};                          // { id: true } con los precios a la vista (solo aquí)
+var listaVista      = localLeer('listaVista', 'orden');   // 'orden' o 'tienda'
 var listaSugerencias = [];  // sugerencias activas del dropdown
 var listaDropIdx    = -1;
 
@@ -1144,7 +1212,7 @@ function listaElegir(id, n) {
   var op = item && listaResolver(item.nombre).opciones[n];
   if (!op) return;
   item.nombre = op.producto;
-  listaGuardar();
+  listaGuardar(item);
   listaRenderItems();
   listaRenderRuta();
 }
@@ -1247,8 +1315,7 @@ function listaAgregar(nombre) {
     return listaNormalizar(i.nombre) === listaNormalizar(nombre);
   });
   if (!yaExiste) {
-    listaItems.push({ id: Date.now(), nombre: nombre, expandido: false, checked: false });
-    listaGuardar();
+    listaNuevo(nombre);
   }
   var input = document.getElementById('lista-input');
   if (input) { input.value = ''; input.focus(); }
@@ -1257,37 +1324,80 @@ function listaAgregar(nombre) {
   listaRenderRuta();
 }
 function listaToggleExpand(id) {
-  var item = listaItems.find(function(i) { return i.id === id; });
-  if (item) item.expandido = !item.expandido;
+  listaAbiertos[id] = !listaAbiertos[id];
   listaRenderItems();
 }
 
 function listaToggleCheck(id) {
   var item = listaItems.find(function(i) { return i.id === id; });
-  if (item) { item.checked = !item.checked; listaGuardar(); }
-  listaRenderItems();
-  listaRenderRuta();
+  if (item) { item.checked = !item.checked; listaGuardar(item); }
+  listaPintar();
 }
 
 function listaEliminar(id) {
+  var item = listaItems.find(function(i) { return i.id === id; });
   listaItems = listaItems.filter(function(i) { return i.id !== id; });
-  listaGuardar();
-  listaRenderItems();
-  listaRenderRuta();
+  if (item) listaGuardar(item, true);
+  listaPintar();
 }
 
 function listaLimpiar() {
   if (!confirm('¿Seguro que quieres limpiar toda la lista?')) return;
+  var fuera = listaItems;
   listaItems = [];
-  if (window._fbRemove) window._fbRemove();
+  fuera.forEach(function(i) { listaGuardar(i, true); });
+  listaPintar();
+}
+
+function listaClave(item) {
+  return item._k || (item._k = 'i' + String(item.id).replace(/\W/g, '_'));
+}
+
+// Guarda (o borra) un artículo: primero en el teléfono, luego en Firebase
+function listaGuardar(item, borrar) {
+  var k = listaClave(item);
+  listaPend[k] = borrar ? null : { id: item.id, nombre: item.nombre, checked: !!item.checked, orden: item.orden };
+  localGuardar('listaPend', listaPend);
+  localGuardar('lista', listaItems);
+  if (window._fbWrite) listaEnviar(k);
+  conexionPintar();
+}
+
+function listaEnviar(k) {
+  var enviado = JSON.stringify(listaPend[k]);
+  window._fbWrite('lista/' + k, listaPend[k]).then(function() {
+    if (JSON.stringify(listaPend[k]) !== enviado) return;   // cambió otra vez mientras tanto
+    delete listaPend[k];
+    localGuardar('listaPend', listaPend);
+    conexionPintar();
+  }).catch(function(e) { toast('No se guardó: ' + e.message); });
+}
+
+function listaNuevo(nombre) {
+  var orden = listaItems.reduce(function(m, i) { return Math.max(m, i.orden || 0); }, 0) + 1;
+  var item = { id: Date.now() + Math.floor(Math.random() * 1000), nombre: nombre, checked: false, orden: orden };
+  while (listaItems.some(function(i) { return i.id === item.id; })) item.id++;
+  listaItems.push(item);
+  listaGuardar(item);
+}
+
+function listaPintar() {
   listaRenderItems();
   listaRenderRuta();
 }
 
-function listaGuardar() {
-  if (!window._fbSet) return;
-  // Firebase no acepta arrays vacíos — mandar null para limpiar
-  window._fbSet(listaItems.length ? listaItems : null);
+function listaCambiarVista(v) {
+  listaVista = v;
+  localGuardar('listaVista', v);
+  renderModuloLista();
+}
+
+function listaQuitarComprados() {
+  var fuera = listaItems.filter(function(i) { return i.checked; });
+  if (!fuera.length) { toast('No hay nada tachado'); return; }
+  listaItems = listaItems.filter(function(i) { return !i.checked; });
+  fuera.forEach(function(i) { listaGuardar(i, true); });
+  listaPintar();
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -1462,11 +1572,8 @@ function pickerConfirmar() {
     var yaExiste = listaItems.some(function(i) {
       return listaNormalizar(i.nombre) === listaNormalizar(nombre);
     });
-    if (!yaExiste) {
-      listaItems.push({ id: Date.now() + Math.random(), nombre: nombre, expandido: false, checked: false });
-    }
+    if (!yaExiste) listaNuevo(nombre);
   });
-  listaGuardar();
   listaRenderItems();
   listaRenderRuta();
   pickerCerrar();
@@ -1477,98 +1584,145 @@ function pickerCerrar() {
   if (overlay) overlay.remove();
 }
   
+// Escucha la lista compartida. Lo que quedó sin enviar sale primero.
+var listaSincronizada = false;
 function listaIniciarSync() {
-  if (!window._fbListen) return;
+  if (listaSincronizada) return;
+  if (!window._fbListen) { setTimeout(listaIniciarSync, 200); return; }
+  listaSincronizada = true;
+  Object.keys(listaPend).forEach(listaEnviar);
   window._fbListen(function(data) {
-    listaItems = data ? Object.keys(data).map(function(k) { return data[k]; }) : [];
-    listaRenderItems();
-    listaRenderRuta();
+    listaItems = Object.keys(data || {}).filter(function(k) { return data[k] && data[k].nombre; })
+      .map(function(k, i) { return Object.assign({ orden: i }, data[k], { _k: k }); })
+      .sort(function(a, b) { return a.orden - b.orden; });
+    localGuardar('lista', listaItems);
+    listaPintar();
   });
 }
 
-// Arrancar sync cuando Firebase esté listo
-function intentarSync() {
-  if (window._fbListen && document.getElementById('lista-items-cont')) {
-    listaIniciarSync();
-  } else {
-    setTimeout(intentarSync, 200);
-  }
-}
-// Esperar a que inicializar() haya construido el DOM
-setTimeout(intentarSync, 800);
 // ── RENDER ITEMS ─────────────────────────────────────────────
 
 function listaRenderItems() {
   var cont = document.getElementById('lista-items-cont');
   if (!cont) return;
+  var faltan = listaItems.filter(function(i) { return !i.checked; }).length;
+  var cnt = document.getElementById('cnt-lista');
+  if (cnt) cnt.textContent = faltan ? faltan + ' por comprar' : listaItems.length ? 'todo listo ✓' : 'vacía';
 
+  if (window._sortable) { window._sortable.destroy(); window._sortable = null; }
   if (listaItems.length === 0) {
     cont.innerHTML = '<div class="lista-vacia">La lista está vacía — escribe un producto arriba</div>';
     return;
   }
-  
-  if (window._sortable) { window._sortable.destroy(); }
-  
-  cont.innerHTML = listaItems.map(function(item) {
-    var res      = listaResolver(item.nombre);
-    var mejores  = preciosDe(res.producto);
-    var mejor    = mejores[0] || null;
-    var hayPrec  = !!mejor;
-
-    var preciosHTML = hayPrec
-      ? '<div class="litem-precios-label">' + (res.exacto ? 'Último precio en cada tienda' : 'Precios de ' + esc(res.producto.producto)) + '</div>' +
-        mejores.map(function(p, i) {
-          var cfg     = CONFIG_TIENDAS[p.tienda] || {};
-          var esMejor = i === 0 && mejores.length > 1;
-          return '<div class="lprecio-fila">' +
-            '<div class="lprecio-tienda">' +
-              '<div class="lprecio-dot" style="background:' + (cfg.color || '#999') + '"></div>' +
-              '<span class="lprecio-tienda-nom">' + esc(cfg.etiqueta || p.tienda) + '</span>' +
-              (esMejor ? '<span class="lprecio-mejor-badge">conviene</span>' : '') +
-            '</div>' +
-            '<div class="lprecio-der">' +
-              '<div class="lprecio-monto' + (esMejor ? ' lprecio-es-mejor' : '') + '">' + precioConUnidad(p) + '</div>' +
-              '<div class="lprecio-nota">' + haceCuanto(p.fecha) + (p.sinPeso ? ' · importe, sin peso' : p.viejo && p.fecha ? ' · puede haber cambiado' : '') + '</div>' +
-            '</div>' +
-          '</div>';
-        }).join('')
-      : '<div class="litem-sin-precios">' + (res.opciones.length ? 'No sé cuál es. Elige uno para ver su precio:' : 'Sin datos de precio para este artículo todavía.') + '</div>';
-    var otras = res.opciones.filter(function(o) { return o !== res.producto; });
-    if (otras.length) {
-      preciosHTML += (hayPrec ? '<div class="litem-precios-label" style="margin-top:10px">¿Es otro?</div>' : '') +
-        '<div class="litem-ops">' + otras.map(function(o) {
-          return '<button class="litem-op" onclick="listaElegir(' + item.id + ',' + res.opciones.indexOf(o) + ')">' + esc(o.producto) + '</button>';
-        }).join('') + '</div>';
-    }
-
-    return '<div class="litem-card">' +
-      '<div class="litem-header">' +
-        '<div class="litem-drag">⠿</div>' +
-        '<div class="litem-check' + (item.checked ? ' litem-checked' : '') + '" onclick="listaToggleCheck(' + item.id + ')">' +
-          (item.checked ? '✓' : '') +
-        '</div>' +
-        '<span class="litem-nombre' + (item.checked ? ' litem-tachado' : '') + '" onclick="listaToggleExpand(' + item.id + ')">' +
-          esc(item.nombre) +
-          (hayPrec && !item.checked ? '<small class="litem-detalle">' + (res.exacto ? '' : esc(res.producto.producto) + ' · ') +
-            esc((CONFIG_TIENDAS[mejor.tienda] || {}).etiqueta || mejor.tienda) + '</small>' : '') +
-        '</span>' +
-        (hayPrec && !item.checked ? '<span class="litem-mejor">' + precioConUnidad(mejor) + '</span>'
-          : !item.checked && res.opciones.length ? '<button class="litem-cual" onclick="listaToggleExpand(' + item.id + ')">¿cuál?</button>' : '') +
-        '<button class="litem-expand" onclick="listaToggleExpand(' + item.id + ')">' + (item.expandido ? '▲' : '▼') + '</button>' +
-        '<button class="litem-remove" onclick="listaEliminar(' + item.id + ')">×</button>' +
-      '</div>' +
-      '<div class="litem-precios' + (item.expandido ? ' litem-abierto' : '') + '">' + preciosHTML + '</div>' +
-    '</div>';
-  }).join('');
+  if (listaVista === 'tienda') {
+    cont.innerHTML = listaPorTiendaHTML();
+    return;
+  }
+  cont.innerHTML = listaItems.map(listaItemHTML).join('');
+  if (!window.Sortable) return;
   window._sortable = Sortable.create(cont, {
     animation: 150,
     handle: '.litem-drag',
     onEnd: function(evt) {
       var item = listaItems.splice(evt.oldIndex, 1)[0];
       listaItems.splice(evt.newIndex, 0, item);
-      listaGuardar();
+      listaItems.forEach(function(it, n) {
+        if (it.orden !== n) { it.orden = n; listaGuardar(it); }
+      });
     }
   });
+}
+
+// La lista acomodada para el súper: por tienda, y lo tachado al final
+function listaPorTiendaHTML() {
+  var grupos = {}, sinPrecio = [], total = 0;
+  listaItems.forEach(function(item) {
+    if (item.checked) return;
+    var e = listaEstimar(item);
+    if (!e) { sinPrecio.push(item); return; }
+    var g = grupos[e.tienda] || (grupos[e.tienda] = { items: [], suma: 0 });
+    g.items.push(item); g.suma += e.precio; total += e.precio;
+  });
+  function bloque(titulo, color, items, monto) {
+    return '<div class="lgrupo"><div class="lprecio-dot" style="background:' + color + '"></div><b>' + esc(titulo) + '</b>' +
+      '<span>' + items.length + '</span>' + (monto ? '<span class="lgrupo-monto">~' + pesos(monto) + '</span>' : '') + '</div>' +
+      items.map(listaItemHTML).join('');
+  }
+  var html = Object.keys(grupos).sort(function(a, b) { return grupos[b].items.length - grupos[a].items.length; })
+    .map(function(t) {
+      var cfg = CONFIG_TIENDAS[t] || {};
+      return bloque(cfg.etiqueta || t, cfg.color || '#999', grupos[t].items, grupos[t].suma);
+    }).join('');
+  if (sinPrecio.length) html += bloque('Donde sea', 'var(--text3)', sinPrecio);
+  var listos = listaItems.filter(function(i) { return i.checked; });
+  if (total) html += '<div class="lgrupo-total">Total estimado <b>' + pesos(total) + '</b></div>';
+  if (listos.length) html += bloque('Ya en el carrito', 'var(--green)', listos);
+  return html;
+}
+
+// Dónde conviene un artículo y cuánto saldría. Lo pesado se estima con lo que
+// normalmente se lleva. null si no hay precio.
+function listaEstimar(item) {
+  var prod = listaResolver(item.nombre).producto, mejor = preciosDe(prod)[0];
+  if (!mejor) return null;
+  return {
+    nombre: item.nombre, tienda: mejor.tienda,
+    precio: mejor.porKilo ? mejor.precio * prod.peso : mejor.precio,
+    detalle: mejor.porKilo ? +prod.peso.toFixed(2) + ' kg' : ''
+  };
+}
+
+function listaItemHTML(item) {
+  var res      = listaResolver(item.nombre);
+  var mejores  = preciosDe(res.producto);
+  var mejor    = mejores[0] || null;
+  var hayPrec  = !!mejor;
+
+  var preciosHTML = hayPrec
+    ? '<div class="litem-precios-label">' + (res.exacto ? 'Último precio en cada tienda' : 'Precios de ' + esc(res.producto.producto)) + '</div>' +
+      mejores.map(function(p, i) {
+        var cfg     = CONFIG_TIENDAS[p.tienda] || {};
+        var esMejor = i === 0 && mejores.length > 1;
+        return '<div class="lprecio-fila">' +
+          '<div class="lprecio-tienda">' +
+            '<div class="lprecio-dot" style="background:' + (cfg.color || '#999') + '"></div>' +
+            '<span class="lprecio-tienda-nom">' + esc(cfg.etiqueta || p.tienda) + '</span>' +
+            (esMejor ? '<span class="lprecio-mejor-badge">conviene</span>' : '') +
+          '</div>' +
+          '<div class="lprecio-der">' +
+            '<div class="lprecio-monto' + (esMejor ? ' lprecio-es-mejor' : '') + '">' + precioConUnidad(p) + '</div>' +
+            '<div class="lprecio-nota">' + haceCuanto(p.fecha) + (p.sinPeso ? ' · importe, sin peso' : p.viejo && p.fecha ? ' · puede haber cambiado' : '') + '</div>' +
+          '</div>' +
+        '</div>';
+      }).join('')
+    : '<div class="litem-sin-precios">' + (res.opciones.length ? 'No sé cuál es. Elige uno para ver su precio:' : 'Sin datos de precio para este artículo todavía.') + '</div>';
+  var otras = res.opciones.filter(function(o) { return o !== res.producto; });
+  if (otras.length) {
+    preciosHTML += (hayPrec ? '<div class="litem-precios-label" style="margin-top:10px">¿Es otro?</div>' : '') +
+      '<div class="litem-ops">' + otras.map(function(o) {
+        return '<button class="litem-op" onclick="listaElegir(' + item.id + ',' + res.opciones.indexOf(o) + ')">' + esc(o.producto) + '</button>';
+      }).join('') + '</div>';
+  }
+
+  return '<div class="litem-card">' +
+    '<div class="litem-header">' +
+      (listaVista === 'tienda' ? '' : '<div class="litem-drag">⠿</div>') +
+      '<div class="litem-check' + (item.checked ? ' litem-checked' : '') + '" onclick="listaToggleCheck(' + item.id + ')">' +
+        (item.checked ? '✓' : '') +
+      '</div>' +
+      '<span class="litem-nombre' + (item.checked ? ' litem-tachado' : '') + '" onclick="listaToggleExpand(' + item.id + ')">' +
+        esc(item.nombre) +
+        (hayPrec && !item.checked ? '<small class="litem-detalle">' + 
+          [res.exacto ? '' : esc(res.producto.producto),
+           listaVista === 'tienda' ? '' : esc((CONFIG_TIENDAS[mejor.tienda] || {}).etiqueta || mejor.tienda)].filter(Boolean).join(' · ') + '</small>' : '') +
+      '</span>' +
+      (hayPrec && !item.checked ? '<span class="litem-mejor">' + precioConUnidad(mejor) + '</span>'
+        : !item.checked && res.opciones.length ? '<button class="litem-cual" onclick="listaToggleExpand(' + item.id + ')">¿cuál?</button>' : '') +
+      '<button class="litem-expand" onclick="listaToggleExpand(' + item.id + ')">' + (listaAbiertos[item.id] ? '▲' : '▼') + '</button>' +
+      '<button class="litem-remove" onclick="listaEliminar(' + item.id + ')">×</button>' +
+    '</div>' +
+    '<div class="litem-precios' + (listaAbiertos[item.id] ? ' litem-abierto' : '') + '">' + preciosHTML + '</div>' +
+  '</div>';
 }
 
 // ── RENDER RUTA ──────────────────────────────────────────────
@@ -1587,14 +1741,9 @@ function listaRenderRuta() {
   var sinPrecio    = [];
 
   activos.forEach(function(item) {
-    var prod  = listaResolver(item.nombre).producto;
-    var mejor = preciosDe(prod)[0];
-    if (!mejor) { sinPrecio.push(item.nombre); return; }
-    if (!asignaciones[mejor.tienda]) asignaciones[mejor.tienda] = [];
-    // Lo pesado se estima con lo que normalmente se lleva
-    asignaciones[mejor.tienda].push(mejor.porKilo
-      ? { nombre: item.nombre, precio: mejor.precio * prod.peso, detalle: +prod.peso.toFixed(2) + ' kg' }
-      : { nombre: item.nombre, precio: mejor.precio });
+    var e = listaEstimar(item);
+    if (!e) { sinPrecio.push(item.nombre); return; }
+    (asignaciones[e.tienda] = asignaciones[e.tienda] || []).push(e);
   });
 
   var tiendas = Object.keys(asignaciones).sort(function(a, b) {
@@ -1661,7 +1810,7 @@ function renderModuloLista() {
   cont.style.overflow = 'visible';
 
   cont.innerHTML =
-    '<div class="lista-layout">' +
+    '<div class="lista-layout' + (listaVista === 'tienda' ? ' por-tienda' : '') + '">' +
 
       // Columna izquierda: input + lista de ítems
       '<div>' +
@@ -1669,6 +1818,7 @@ function renderModuloLista() {
           '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">' +
             '<span style="font-size:16px;font-weight:700;color:var(--text);">¿Qué necesitas comprar?</span>' +
             '<div style="display:flex;gap:8px;">' +
+              '<button class="lista-clear-btn" onclick="listaQuitarComprados()">✓ Quitar tachados</button>' +
               '<button class="lista-clear-btn" onclick="listaLimpiar()">✕ Limpiar</button>' +
             '</div>' +
           '</div>' +
@@ -1682,9 +1832,11 @@ function renderModuloLista() {
           '</div>' +
           '<span style="font-size:12px;color:var(--text3);margin-top:6px;display:block;">Busca en tu catálogo o agrega lo que sea — sin restricciones</span>' +
         '</div>' +
-        '<div class="lista-items" style="margin-top:14px;" id="lista-items-cont">' +
-          '<div class="lista-vacia">La lista está vacía — escribe un producto arriba</div>' +
+        '<div class="lista-vistas">' +
+          '<button class="' + (listaVista === 'orden' ? 'activa' : '') + '" onclick="listaCambiarVista(\'orden\')">Mi orden</button>' +
+          '<button class="' + (listaVista === 'tienda' ? 'activa' : '') + '" onclick="listaCambiarVista(\'tienda\')">Por tienda</button>' +
         '</div>' +
+        '<div class="lista-items" id="lista-items-cont"></div>' +
       '</div>' +
 
       // Columna derecha: ruta sugerida
@@ -1709,16 +1861,15 @@ function renderModuloLista() {
       '</button>' +
     '</div>';
 
-  // Cerrar dropdown al hacer clic fuera
-  document.addEventListener('click', function(e) {
-    if (!e.target.closest('#lista-input') && !e.target.closest('#lista-dropdown')) {
-      listaCerrarDropdown();
-    }
-  }, { once: false });
-  intentarSync();
+  listaPintar();
+  listaIniciarSync();
 }
 
-// ══════════════════════════════════════════════════════════════
+// Cerrar dropdown al hacer clic fuera
+document.addEventListener('click', function(e) {
+  if (!e.target.closest('#lista-input') && !e.target.closest('#lista-dropdown')) listaCerrarDropdown();
+});
+
 // ══════════════════════════════════════════════════════════════
 // MÓDULO: EDICIÓN DE REGISTROS
 // ══════════════════════════════════════════════════════════════
@@ -1890,7 +2041,7 @@ function editMostrarConsistencia(datos, nombreOriginal, nombreNuevo, enTickets, 
 }
 
 function editEscribir(datos, todos, nombreOriginal) {
-  if (!window._fbWrite) { alert('Firebase no está listo'); return; }
+  if (!haySenal()) return;
   var key = datos._key;
   // Se parte del registro original para no perder campos que el formulario
   // no muestra (codigo, sesion, textoTicket): _fbWrite reemplaza el nodo completo.
@@ -1924,22 +2075,22 @@ function editEscribir(datos, todos, nombreOriginal) {
     if (idx !== -1) Object.assign(arr[idx], datos);
   }
 
-  preciosInvalidar();
+  datosCambiaron();
   editCerrar();
   // Re-renderizar la sección activa
   actualizarSeccion(tabActivo);
 }
 
 function editEliminar() {
+  if (!haySenal()) return;
   if (!confirm('¿Eliminar este registro? Esta acción no se puede deshacer.')) return;
-  if (!window._fbWrite) return;
   // Usar remove via set a null
   window._fbWrite(editTipo + '/' + editRegistro._key, null);
   // Quitar de memoria
   var arr = editTipo === 'tickets' ? TICKETS : CATALOGO;
   var idx = arr.findIndex(function(r) { return r._key === editRegistro._key; });
   if (idx !== -1) arr.splice(idx, 1);
-  preciosInvalidar();
+  datosCambiaron();
   editCerrar();
   actualizarSeccion(tabActivo);
 }
@@ -2441,7 +2592,7 @@ function regCerrarPicker() {
 }
 
 function regConfirmar() {
-  if (!window._fbWrite) { alert('Firebase no está listo'); return; }
+  if (!haySenal()) return;
   var fecha   = document.getElementById('reg-fecha')  ? document.getElementById('reg-fecha').value  : regMeta.fecha;
   var tienda  = document.getElementById('reg-tienda') ? document.getElementById('reg-tienda').value : regMeta.tienda;
   var total   = document.getElementById('reg-total')  ? parseFloat(document.getElementById('reg-total').value)||0  : regMeta.total;
@@ -2511,9 +2662,9 @@ function regConfirmar() {
   // Actualizar variables locales
   regItems.forEach(function(item, i) {
     var key = 't_' + ts + '_' + i;
-    TICKETS.push(ticketsNuevos[key]);
+    TICKETS.push(Object.assign({ _key: key }, ticketsNuevos[key]));
   });
-  preciosInvalidar();
+  datosCambiaron();
 
   regCerrar();
   alert('✅ ' + regItems.length + ' ítems guardados en Firebase');
@@ -2585,8 +2736,8 @@ function dudasRender() {
   var cont = document.getElementById('tbl-dudas');
   if (!cont) return;
   if (DUDAS === null) {
-    cont.innerHTML = '<div class="vacio">Cargando…</div>';
-    dudasCargar().then(dudasRender);
+    cont.innerHTML = '<div class="vacio">' + (CONECTADO === false ? 'Sin señal. Las dudas aparecen al reconectar.' : 'Cargando…') + '</div>';
+    if (window._fbGet) dudasCargar().then(dudasRender);
     return;
   }
   var ids = dudasAbiertas();
@@ -2625,6 +2776,7 @@ function dudaHTML(id) {
 }
 
 function dudaGuardar(id, respuesta) {
+  if (!haySenal()) return;
   respuesta.respondido_en = new Date().toISOString();
   var card = document.getElementById('duda-' + id);
   if (card) card.classList.add('respondida');
@@ -2682,17 +2834,39 @@ function toast(texto) {
   setTimeout(function() { t.remove(); }, 2800);
 }
 
+var arrancado = false;
+function arrancar() {
+  arrancado = true;
+  document.getElementById('loading-overlay').style.display = 'none';
+  document.getElementById('sheetsContainer').style.display = '';
+  conexionPintar();
+  inicializar();
+}
+
+// Con copia en el teléfono la app abre al instante (y sin señal); los datos
+// nuevos entran solos cuando llegan.
+var copia = localLeer('datos', null);
+if (copia && copia.tickets) {
+  datosPoner(copia);
+  DATOS_EN = copia.en;
+  arrancar();
+}
+conexionVigilar();
+
 cargarDatos()
   .then(function() {
-    document.getElementById('loading-overlay').style.display = 'none';
-    document.getElementById('sheetsContainer').style.display = '';
-    document.getElementById('header-sub').textContent =
-      SESIONES.length + ' tickets · ' + TICKETS.length + ' artículos';
-    inicializar();
+    DATOS_EN = null;
+    if (!arrancado) arrancar();
+    else {
+      conexionPintar();
+      if (tabActivo === 'lista') listaPintar(); else actualizarSeccion(tabActivo);
+    }
     // Solo el conteo para la pestaña; las fotos se bajan al pedirlas
-    dudasCargar();
+    return dudasCargar().then(function() { if (tabActivo === 'dudas') dudasRender(); });
   })
   .catch(function(err) {
+    console.error('cargarDatos error:', err);
+    if (arrancado) return;   // ya se ve la copia guardada
     var ol = document.getElementById('loading-overlay');
     if (ol) ol.innerHTML =
       '<div style="text-align:center;padding:32px;max-width:420px;">' +
@@ -2701,7 +2875,6 @@ cargarDatos()
       '<div style="font-size:12px;color:var(--text2);margin-bottom:8px;">' + err.message + '</div>' +
       '<div style="font-size:11px;color:var(--text3);">Revisa la conexión a internet y vuelve a abrir la app. Los datos están en Firebase (compras-visor).</div>' +
       '</div>';
-    console.error('cargarDatos error:', err);
   });
 </script>
 <script>
