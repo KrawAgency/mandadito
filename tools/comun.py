@@ -36,6 +36,8 @@ TIENDAS = {
     "oxxo": ("Oxxo", "Puerto Morelos"),
     "gomart": ("GoMart", "Cancún"),
     "velvet": ("Papelería Velvet", "Puerto Morelos"),
+    "soriana": ("Soriana", "Cancún"),
+    "yza": ("Farmacia YZA", "Puerto Morelos"),
 }
 
 # Nodos de datos "de verdad" (los que lee la app). pipeline/ no cuenta.

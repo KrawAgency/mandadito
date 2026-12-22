@@ -74,7 +74,7 @@ Anota en `tandas.md` qué grupos quedaron.
   `tipo` y en `dudas` qué es.
 - `tienda`: clave de `comun.TIENDAS` (costco, walmart, chedraui, chedpm,
   aki, ml, pachamama, oceanleader, multiproteinas, aurrera, similares,
-  delsol, oxxo, gomart, velvet). Chedraui de Puerto
+  delsol, oxxo, gomart, velvet, soriana, yza). Chedraui de Puerto
   Morelos es `chedpm`; los de Cancún son `chedraui`. Si es otra tienda,
   inventa una clave corta en minúsculas y explícalo en `dudas`.
 - `fecha` **impresa en el ticket**, en `AAAA-MM-DD`. Nunca la del nombre
