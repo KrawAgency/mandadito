@@ -240,6 +240,11 @@
   .lprecio-monto { font-family:inherit; font-size: 16px; font-weight: 700; color: var(--accent); }
   .lprecio-monto.lprecio-es-mejor { color: var(--green); }
   .lprecio-nota { font-size: 12px; color: var(--text3); margin-top: 1px; }
+  .litem-detalle { display: block; font-size: 12px; color: var(--text3); line-height: 1.3; }
+  .litem-cual { background: none; border: 1px solid var(--warn); color: var(--warn); border-radius: 10px; font-size: 12px; font-weight: 700; padding: 3px 9px; cursor: pointer; flex-shrink: 0; }
+  .litem-ops { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .litem-op { background: var(--surface2); border: 1px solid var(--border); color: var(--text2); border-radius: 14px; padding: 7px 11px; font-size: 13px; text-align: left; cursor: pointer; }
+  .litem-op:active { border-color: var(--accent); }
   .litem-sin-precios { font-size: 13px; color: var(--text3); font-style: italic; }
   
   /* Ruta sugerida (columna derecha) */
@@ -525,7 +530,7 @@ const GUIA = [
   { pregunta: '📸 Tickets', respuesta: 'Tómale foto al ticket completo y súbela a la carpeta Tickets-compras de Drive. Si es largo, en varias fotos seguidas.' },
   { pregunta: '💻 En la laptop', respuesta: 'Claude Code lee las fotos, empata cada renglón con el catálogo, valida contra el total y guarda el ticket. No tienes que revisar tickets.' },
   { pregunta: '❓ Dudas', respuesta: 'Solo cuando un renglón puede ser varias cosas (¿MILANESA de pollo o de res?) te pregunta ahí. Un toque y listo; la respuesta se aprende para la próxima.' },
-  { pregunta: '🛒 Lista', respuesta: 'La lista compartida. Cada producto muestra el mejor precio conocido y la ruta sugerida dice en qué tienda conviene cada cosa.' },
+  { pregunta: '🛒 Lista', respuesta: 'La lista compartida. Cada producto muestra su último precio en la tienda donde conviene. Si escribes algo general (Aguacate), toma el que más compran; tócalo para elegir otro.' },
   { pregunta: '🔒 Datos de pago', respuesta: 'No se guardan tarjeta, afiliación, autorización ni RFC, y esa parte de la foto se tapa antes de subirla.' },
   { pregunta: '✏️ Corregir', respuesta: 'Toca cualquier artículo en Tickets o Catálogo para editarlo.' },
 ];
@@ -603,6 +608,7 @@ function cargarDatos() {
         });
         SESIONES.sort(function(a, b) { return fechaISO(b.fecha).localeCompare(fechaISO(a.fecha)); });
 
+        preciosInvalidar();
         setLoadingMsg('Listo', 100);
         resolve();
       }).catch(reject);
@@ -692,9 +698,8 @@ function obtenerClaseNota(nota) {
 function renderTablaTickets(filtroTexto, filtroTienda) {
   var datos = TICKETS;
   if (filtroTexto) {
-    var txt = listaNormalizar(filtroTexto);
     datos = datos.filter(function(t) {
-      return listaNormalizar([t.producto, t.categoria, t.subcategoria, t.textoTicket].join(' ')).includes(txt);
+      return coincide([t.producto, t.categoria, t.subcategoria, t.textoTicket].join(' '), filtroTexto);
     });
   }
   if (filtroTienda) datos = datos.filter(function(t) { return t.tienda === filtroTienda; });
@@ -749,44 +754,36 @@ function renderTablaTickets(filtroTexto, filtroTienda) {
   };
 }
 
-// Catálogo: una tarjeta por producto con su precio en cada tienda, el más barato en verde
+// Catálogo: una tarjeta por producto con su último precio en cada tienda; en verde donde conviene
 function renderTablaCatalogo(filtroTexto, filtroTienda) {
-  var datos = CATALOGO;
+  var idx = indicePrecios();
+  var productos = Object.keys(idx).map(function(k) { return idx[k]; });
   if (filtroTexto) {
-    var txt = listaNormalizar(filtroTexto);
-    datos = datos.filter(function(p) {
-      return listaNormalizar([p.producto, p.categoria, p.subcategoria].join(' ')).includes(txt);
-    });
+    productos = productos.filter(function(p) { return coincide(p.producto + ' ' + p.categoria, filtroTexto); });
   }
-  if (filtroTienda) datos = datos.filter(function(p) { return obtenerClaveTienda(p.tienda) === filtroTienda; });
-
-  var porProducto = {};
-  datos.forEach(function(p) {
-    var k = listaNormalizar(p.producto);
-    (porProducto[k] = porProducto[k] || []).push(p);
-  });
-  var productos = Object.keys(porProducto).map(function(k) { return porProducto[k]; });
+  if (filtroTienda) productos = productos.filter(function(p) { return p.tiendas[filtroTienda]; });
   productos.sort(function(a, b) {
-    return (a[0].categoria || '').localeCompare(b[0].categoria || '', 'es') || a[0].producto.localeCompare(b[0].producto, 'es');
+    return a.categoria.localeCompare(b.categoria, 'es') || a.producto.localeCompare(b.producto, 'es');
   });
 
   var catActual = null;
-  var html = productos.map(function(filas) {
-    filas.sort(function(a, b) { return parsearNumero(a.precio) - parsearNumero(b.precio); });
-    var p0 = filas[0];
+  var html = productos.map(function(p) {
     var encabezado = '';
-    if (p0.categoria !== catActual) {
-      catActual = p0.categoria;
+    if (p.categoria !== catActual) {
+      catActual = p.categoria;
       encabezado = '<div class="cat-grupo">' + pickerGetEmoji(catActual) + ' ' + esc(catActual || 'Sin categoría') + '</div>';
     }
-    var precios = filas.map(function(p, i) {
-      return '<div class="cat-precio' + (i === 0 && filas.length > 1 ? ' cat-mejor' : '') + '" onclick="editAbrirPorKey(\'catalogo\',\'' + p._key + '\')">' +
-        '<span>' + renderBadgeTienda(obtenerClaveTienda(p.tienda)) + (p.presentacion && p.presentacion !== '—' ? ' <span class="tk-sub">' + esc(p.presentacion) + '</span>' : '') +
-          (p.precioUnidad ? '<span class="tk-sub" style="display:block;margin-top:2px">' + esc(p.precioUnidad) + '</span>' : '') + '</span>' +
-        '<b>' + formatearPrecio(p.precio) + '</b>' +
+    var filas = preciosDe(p);
+    var precios = filas.map(function(t, i) {
+      var h = t.historial[t.historial.length - 1];
+      var abrir = h ? "'tickets','" + h.key + "'" : "'catalogo','" + t.catalogo._key + "'";
+      var pres = t.presentacion && !/^(—|kg|pza|pieza)$/i.test(t.presentacion) ? esc(t.presentacion) + ' · ' : '';
+      return '<div class="cat-precio' + (i === 0 && filas.length > 1 ? ' cat-mejor' : '') + '" onclick="editAbrirPorKey(' + abrir + ')">' +
+        '<span>' + renderBadgeTienda(t.tienda) + ' <span class="tk-sub">' + pres + haceCuanto(t.fecha) + (t.sinPeso ? ' · sin peso' : '') + '</span></span>' +
+        '<b>' + precioConUnidad(t) + '</b>' +
       '</div>';
     }).join('');
-    return encabezado + '<div class="cat-card"><div class="cat-nombre">' + esc(p0.producto) + '</div>' +
+    return encabezado + '<div class="cat-card"><div class="cat-nombre">' + esc(p.producto) + '</div>' +
       '<div class="cat-precios">' + precios + '</div></div>';
   }).join('');
 
@@ -994,41 +991,14 @@ var listaItems      = [];   // [{ id, nombre, expandido, checked }]
 var listaSugerencias = [];  // sugerencias activas del dropdown
 var listaDropIdx    = -1;
 
-// Construye el índice de precios desde TICKETS y CATALOGO en tiempo real.
-// Cada entrada: { producto, tienda, precio, nota }
-function construirIndicePrecios() {
-  var indice = [];
+// ── PRECIOS VIGENTES ─────────────────────────────────────────
+// Por producto y tienda manda la última compra (o precio visto), no el mínimo
+// histórico. El catálogo solo se usa donde no hay ninguna con fecha.
+var PRECIOS = null;           // caché; se tira con preciosInvalidar()
+var DIAS_PRECIO_VIEJO = 180;  // un precio más viejo no gana si hay recientes…
+var DIAS_FRESCO_VIEJO = 90;   // …y el de fruta y verdura caduca antes
 
-  // Fuente 1: TICKETS (precios reales pagados). En granel el precio guardado
-  // es el importe de lo que se pesó; para comparar tiendas se usa el precio
-  // por kilo que viene en las notas ("0.550kg · $9.50/kg").
-  TICKETS.forEach(function(t) {
-    if (!t.producto || !t.precio) return;
-    var kilo = precioPorKilo(t.notas);
-    indice.push({
-      producto: t.producto,
-      tienda:   t.tienda,
-      precio:   kilo || t.precio,
-      nota:     kilo ? 'por kg' : (t.notas || '')
-    });
-  });
-
-  // Fuente 2: CATALOGO (precios de referencia)
-  if (typeof CATALOGO !== 'undefined') {
-    CATALOGO.forEach(function(p) {
-      if (!p.producto || !p.precio) return;
-      var kilo = precioPorKilo(p.precioUnidad);
-      indice.push({
-        producto: p.producto,
-        tienda:   obtenerClaveTienda(p.tienda || ''),
-        precio:   kilo || parseFloat(String(p.precio).replace(/[$,]/g, '')) || 0,
-        nota:     kilo ? 'por kg' : (p.nota || p.presentacion || '')
-      });
-    });
-  }
-
-  return indice;
-}
+function preciosInvalidar() { PRECIOS = null; }
 
 // Normaliza texto para búsqueda tolerante a acentos y mayúsculas
 function listaNormalizar(texto) {
@@ -1036,55 +1006,162 @@ function listaNormalizar(texto) {
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 }
 
-// Busca precios para un nombre dado en el índice
-function listaBuscarPrecios(nombre) {
-  var indice   = construirIndicePrecios();
-  var norm     = listaNormalizar(nombre);
-  var palabras = norm.split(/\s+/).filter(function(p) { return p.length >= 4; });
-
-  return indice.filter(function(d) {
-    var normProd = listaNormalizar(d.producto);
-    if (normProd.includes(norm) || norm.includes(normProd)) return true;
-    var hits = palabras.filter(function(p) { return normProd.includes(p); });
-    return hits.length >= 2;
+// Palabras completas, sin plural: "Tomates" y "Tomate" quedan igual
+function palabrasDe(texto) {
+  return listaNormalizar(texto).split(/[^a-z0-9]+/).filter(Boolean).map(function(p) {
+    if (p.length > 3) p = p.replace(/s$/, '');
+    if (p.length > 4) p = p.replace(/e$/, '');
+    return p;
   });
 }
 
-// Mejor precio por tienda (el más bajo de cada una)
-function listaMejorPorTienda(precios) {
-  var porTienda = {};
-  precios.forEach(function(p) {
-    if (!porTienda[p.tienda] || p.precio < porTienda[p.tienda].precio) {
-      porTienda[p.tienda] = p;
+// Buscadores: cada palabra escrita debe ser el inicio de una palabra del texto.
+// Así "piña" ya no encuentra "espinaca".
+function coincide(texto, consulta) {
+  var enTexto = listaNormalizar(texto).split(/[^a-z0-9]+/);
+  return listaNormalizar(consulta).split(/[^a-z0-9]+/).filter(Boolean).every(function(q) {
+    return enTexto.some(function(p) { return p.indexOf(q) === 0; });
+  });
+}
+
+// Precio por kilo de un registro, o null si se vende por pieza
+function kiloDe(r) {
+  var notas = r.notas || '';
+  if (/precio\/kg/i.test(notas)) return r.precio;
+  if (/a granel/i.test(r.producto) || /^kg/i.test(r.presentacion || '') || detalleGranel(notas) || /\d\s?k?g\s*·\s*\$/i.test(notas) || /\/kg · total/i.test(notas)) {
+    return precioPorKilo(notas) || precioPorKilo(r.precioUnidad);
+  }
+  return null;
+}
+
+// { nombre normalizado: { producto, categoria, compras, fecha, peso, tiendas: { clave: {precio, porKilo, fecha, historial…} } } }
+function indicePrecios() {
+  if (PRECIOS) return PRECIOS;
+  var idx = {};
+  function entrada(r) {
+    var k = listaNormalizar(r.producto).trim();
+    return idx[k] || (idx[k] = {
+      producto: r.producto, categoria: r.categoria || '', palabras: palabrasDe(r.producto),
+      compras: 0, fecha: '', pesos: [], tiendas: {}
+    });
+  }
+  TICKETS.forEach(function(t) {
+    if (!t.producto || !t.precio) return;
+    var p = entrada(t), kilo = kiloDe(t), fecha = fechaISO(t.fecha);
+    var m = String(t.notas || '').match(/(\d+(?:\.\d+)?)\s?kg\s*·/i);
+    if (m && kilo) p.pesos.push(+m[1]);
+    if (t.tipo !== 'observacion') p.compras++;
+    if (fecha > p.fecha) p.fecha = fecha;
+    var tda = p.tiendas[t.tienda] || (p.tiendas[t.tienda] = { tienda: t.tienda, historial: [] });
+    tda.historial.push({
+      fecha: fecha, precio: kilo || t.precio, porKilo: !!kilo, visto: t.tipo === 'observacion',
+      notas: t.notas || '', presentacion: t.presentacion || '', key: t._key
+    });
+  });
+  CATALOGO.forEach(function(c) {
+    var precio = parsearNumero(c.precio);
+    if (!c.producto || !precio) return;
+    var p = entrada(c), clave = obtenerClaveTienda(c.tienda), kilo = kiloDe(c);
+    var tda = p.tiendas[clave] || (p.tiendas[clave] = { tienda: clave, historial: [] });
+    if (!tda.catalogo) tda.catalogo = c;
+    if (!tda.historial.length) {
+      tda.precio = kilo || precio; tda.porKilo = !!kilo; tda.fecha = '';
+      tda.presentacion = c.presentacion || '';
     }
   });
-  return Object.values(porTienda).sort(function(a, b) { return a.precio - b.precio; });
+  Object.keys(idx).forEach(function(k) {
+    var p = idx[k];
+    p.pesos.sort(function(a, b) { return a - b; });
+    p.peso = p.pesos.length ? p.pesos[Math.floor(p.pesos.length / 2)] : 1;
+    Object.keys(p.tiendas).forEach(function(c) {
+      var tda = p.tiendas[c];
+      if (!tda.historial.length) return;
+      // De la más vieja a la más nueva; el mismo día, lo comprado manda sobre lo visto
+      tda.historial.sort(function(a, b) { return a.fecha.localeCompare(b.fecha) || (b.visto - a.visto); });
+      var h = tda.historial, u = h[h.length - 1];
+      // Si el último ticket no traía el peso, vale el último precio por kilo
+      if (!u.porKilo) u = h.filter(function(x) { return x.porKilo; }).pop() || u;
+      tda.precio = u.precio; tda.porKilo = u.porKilo; tda.fecha = u.fecha;
+      tda.presentacion = u.presentacion || (tda.catalogo && tda.catalogo.presentacion) || '';
+    });
+  });
+  return (PRECIOS = idx);
+}
+
+function diasDesde(fecha) {
+  return fecha ? Math.floor((Date.now() - new Date(fecha + 'T12:00:00').getTime()) / 86400000) : Infinity;
+}
+
+// "2026-12-07" -> "hace 2 semanas"
+function haceCuanto(fecha) {
+  var d = diasDesde(fecha);
+  if (d === Infinity) return 'sin fecha';
+  if (d < 1) return 'hoy';
+  if (d === 1) return 'ayer';
+  if (d < 14) return 'hace ' + d + ' días';
+  if (d < 60) return 'hace ' + Math.round(d / 7) + ' semanas';
+  return 'hace ' + Math.round(d / 30) + ' meses';
+}
+
+function precioConUnidad(p) { return formatearPrecio(p.precio) + (p.porKilo ? '/kg' : ''); }
+
+// Precio de un producto en cada tienda, el que conviene primero. Los viejos van
+// después de los recientes, y al final los que no se pueden comparar (importe
+// de algo pesado sin saber cuánto pesó).
+function preciosDe(p) {
+  if (!p) return [];
+  var lista = Object.keys(p.tiendas).map(function(k) { return p.tiendas[k]; });
+  var hayKilo = lista.some(function(t) { return t.porKilo; });
+  var limite = p.categoria === 'Frutas y Verduras' ? DIAS_FRESCO_VIEJO : DIAS_PRECIO_VIEJO;
+  lista = lista.map(function(t) {
+    var sinPeso = hayKilo && !t.porKilo, viejo = diasDesde(t.fecha) > limite;
+    return Object.assign({}, t, { sinPeso: sinPeso, viejo: viejo, orden: sinPeso ? 2 : viejo ? 1 : 0 });
+  });
+  return lista.sort(function(a, b) { return a.orden - b.orden || a.precio - b.precio; });
+}
+
+// Qué producto es lo que se escribió en la lista. Con el nombre exacto, ese.
+// Con algo general ("Aguacate"), el que más se compra de los que EMPIEZAN con
+// esa palabra. Los que solo la mencionan ("croquetas sabor Carne") se ofrecen
+// como opción, pero nunca se eligen solos.
+var PALABRAS_VACIAS = ['de', 'del', 'la', 'el', 'los', 'las', 'con', 'sin', 'para', 'y', 'en', 'a'];
+function listaResolver(nombre) {
+  var idx = indicePrecios(), exacto = idx[listaNormalizar(nombre).trim()];
+  if (exacto) return { producto: exacto, exacto: true, opciones: [] };
+  var q = palabrasDe(nombre).filter(function(p) { return PALABRAS_VACIAS.indexOf(p) === -1; });
+  if (!q.length) return { producto: null, opciones: [] };
+  var todos = Object.keys(idx).map(function(k) { return idx[k]; }).filter(function(p) {
+    return q.every(function(w) { return p.palabras.indexOf(w) !== -1; });
+  }).sort(function(a, b) { return b.compras - a.compras || b.fecha.localeCompare(a.fecha); });
+  var directos = todos.filter(function(p) { return p.palabras[0] === q[0]; });
+  var otros    = todos.filter(function(p) { return p.palabras[0] !== q[0]; });
+  return { producto: directos[0] || null, opciones: directos.concat(otros).slice(0, 8) };
+}
+
+// Fija en la lista el producto exacto elegido entre las opciones
+function listaElegir(id, n) {
+  var item = listaItems.find(function(i) { return i.id === id; });
+  var op = item && listaResolver(item.nombre).opciones[n];
+  if (!op) return;
+  item.nombre = op.producto;
+  listaGuardar();
+  listaRenderItems();
+  listaRenderRuta();
 }
 
 // Genera sugerencias para el dropdown
 function listaGenerarSugerencias(texto) {
-  var indice = construirIndicePrecios();
-  var norm   = listaNormalizar(texto);
-  if (norm.length < 2) return [];
-
-  var vistos   = {};
-  var resultado = [];
-
-  indice.forEach(function(d) {
-    var normProd = listaNormalizar(d.producto);
-    if (!normProd.includes(norm)) return;
-    if (vistos[d.producto]) {
-      if (!vistos[d.producto].tiendas.includes(d.tienda)) {
-        vistos[d.producto].tiendas.push(d.tienda);
-      }
-      return;
-    }
-    var entrada = { nombre: d.producto, tiendas: [d.tienda] };
-    vistos[d.producto] = entrada;
-    resultado.push(entrada);
-  });
-
-  return resultado.slice(0, 8);
+  if (listaNormalizar(texto).trim().length < 2) return [];
+  var idx = indicePrecios(), q = palabrasDe(texto)[0] || '';
+  return Object.keys(idx).map(function(k) { return idx[k]; })
+    .filter(function(p) { return coincide(p.producto, texto); })
+    .sort(function(a, b) {
+      // Primero los que empiezan con lo escrito, luego lo que más se compra
+      var ia = a.palabras[0].indexOf(q) === 0, ib = b.palabras[0].indexOf(q) === 0;
+      return (ib - ia) || b.compras - a.compras || a.producto.localeCompare(b.producto, 'es');
+    })
+    .slice(0, 8)
+    .map(function(p) { return { nombre: p.producto, tiendas: Object.keys(p.tiendas) }; });
 }
 
 // ── AUTOCOMPLETE ────────────────────────────────────────────
@@ -1109,7 +1186,7 @@ function listaOnInput(valor) {
       return (CONFIG_TIENDAS[t] || {}).etiqueta || t;
     }).join(', ');
     return '<div class="ldd-item" data-idx="' + i + '" onclick="listaSeleccionar(' + i + ')">' +
-      '<span class="ldd-nombre">' + s.nombre + '</span>' +
+      '<span class="ldd-nombre">' + esc(s.nombre) + '</span>' +
       '<span class="ldd-meta">' + tiendas + '</span>' +
     '</div>';
   }).join('');
@@ -1256,9 +1333,8 @@ function pickerFiltrar() {
     prods = prods.filter(function(p) { return p.categoria === pickerCatActiva; });
   }
   if (pickerBusqueda.trim()) {
-    var norm = pickerBusqueda.toLowerCase();
     prods = prods.filter(function(p) {
-      return p.producto.toLowerCase().includes(norm) || (p.subcategoria||'').toLowerCase().includes(norm);
+      return coincide(p.producto + ' ' + (p.subcategoria || ''), pickerBusqueda);
     });
   }
   return prods;
@@ -1434,29 +1510,36 @@ function listaRenderItems() {
   if (window._sortable) { window._sortable.destroy(); }
   
   cont.innerHTML = listaItems.map(function(item) {
-    var precios  = listaBuscarPrecios(item.nombre);
-    var mejores  = listaMejorPorTienda(precios);
-    var hayPrec  = mejores.length > 0;
-    var mejor    = hayPrec ? mejores[0] : null;
+    var res      = listaResolver(item.nombre);
+    var mejores  = preciosDe(res.producto);
+    var mejor    = mejores[0] || null;
+    var hayPrec  = !!mejor;
 
     var preciosHTML = hayPrec
-      ? '<div class="litem-precios-label">Precios conocidos — mejor primero</div>' +
+      ? '<div class="litem-precios-label">' + (res.exacto ? 'Último precio en cada tienda' : 'Precios de ' + esc(res.producto.producto)) + '</div>' +
         mejores.map(function(p, i) {
           var cfg     = CONFIG_TIENDAS[p.tienda] || {};
-          var esMejor = i === 0;
+          var esMejor = i === 0 && mejores.length > 1;
           return '<div class="lprecio-fila">' +
             '<div class="lprecio-tienda">' +
               '<div class="lprecio-dot" style="background:' + (cfg.color || '#999') + '"></div>' +
-              '<span class="lprecio-tienda-nom">' + (cfg.etiqueta || p.tienda) + '</span>' +
-              (esMejor ? '<span class="lprecio-mejor-badge">mejor precio</span>' : '') +
+              '<span class="lprecio-tienda-nom">' + esc(cfg.etiqueta || p.tienda) + '</span>' +
+              (esMejor ? '<span class="lprecio-mejor-badge">conviene</span>' : '') +
             '</div>' +
             '<div class="lprecio-der">' +
-              '<div class="lprecio-monto' + (esMejor ? ' lprecio-es-mejor' : '') + '">' + formatearPrecio(p.precio) + '</div>' +
-              (p.nota ? '<div class="lprecio-nota">' + p.nota + '</div>' : '') +
+              '<div class="lprecio-monto' + (esMejor ? ' lprecio-es-mejor' : '') + '">' + precioConUnidad(p) + '</div>' +
+              '<div class="lprecio-nota">' + haceCuanto(p.fecha) + (p.sinPeso ? ' · importe, sin peso' : p.viejo && p.fecha ? ' · puede haber cambiado' : '') + '</div>' +
             '</div>' +
           '</div>';
         }).join('')
-      : '<div class="litem-sin-precios">Sin datos de precio para este artículo todavía.</div>';
+      : '<div class="litem-sin-precios">' + (res.opciones.length ? 'No sé cuál es. Elige uno para ver su precio:' : 'Sin datos de precio para este artículo todavía.') + '</div>';
+    var otras = res.opciones.filter(function(o) { return o !== res.producto; });
+    if (otras.length) {
+      preciosHTML += (hayPrec ? '<div class="litem-precios-label" style="margin-top:10px">¿Es otro?</div>' : '') +
+        '<div class="litem-ops">' + otras.map(function(o) {
+          return '<button class="litem-op" onclick="listaElegir(' + item.id + ',' + res.opciones.indexOf(o) + ')">' + esc(o.producto) + '</button>';
+        }).join('') + '</div>';
+    }
 
     return '<div class="litem-card">' +
       '<div class="litem-header">' +
@@ -1465,9 +1548,12 @@ function listaRenderItems() {
           (item.checked ? '✓' : '') +
         '</div>' +
         '<span class="litem-nombre' + (item.checked ? ' litem-tachado' : '') + '" onclick="listaToggleExpand(' + item.id + ')">' +
-          item.nombre +
+          esc(item.nombre) +
+          (hayPrec && !item.checked ? '<small class="litem-detalle">' + (res.exacto ? '' : esc(res.producto.producto) + ' · ') +
+            esc((CONFIG_TIENDAS[mejor.tienda] || {}).etiqueta || mejor.tienda) + '</small>' : '') +
         '</span>' +
-        (hayPrec && !item.checked ? '<span class="litem-mejor">' + formatearPrecio(mejor.precio) + '</span>' : '') +
+        (hayPrec && !item.checked ? '<span class="litem-mejor">' + precioConUnidad(mejor) + '</span>'
+          : !item.checked && res.opciones.length ? '<button class="litem-cual" onclick="listaToggleExpand(' + item.id + ')">¿cuál?</button>' : '') +
         '<button class="litem-expand" onclick="listaToggleExpand(' + item.id + ')">' + (item.expandido ? '▲' : '▼') + '</button>' +
         '<button class="litem-remove" onclick="listaEliminar(' + item.id + ')">×</button>' +
       '</div>' +
@@ -1501,11 +1587,14 @@ function listaRenderRuta() {
   var sinPrecio    = [];
 
   activos.forEach(function(item) {
-    var mejores = listaMejorPorTienda(listaBuscarPrecios(item.nombre));
-    if (mejores.length === 0) { sinPrecio.push(item.nombre); return; }
-    var mejor = mejores[0];
+    var prod  = listaResolver(item.nombre).producto;
+    var mejor = preciosDe(prod)[0];
+    if (!mejor) { sinPrecio.push(item.nombre); return; }
     if (!asignaciones[mejor.tienda]) asignaciones[mejor.tienda] = [];
-    asignaciones[mejor.tienda].push({ nombre: item.nombre, precio: mejor.precio });
+    // Lo pesado se estima con lo que normalmente se lleva
+    asignaciones[mejor.tienda].push(mejor.porKilo
+      ? { nombre: item.nombre, precio: mejor.precio * prod.peso, detalle: +prod.peso.toFixed(2) + ' kg' }
+      : { nombre: item.nombre, precio: mejor.precio });
   });
 
   var tiendas = Object.keys(asignaciones).sort(function(a, b) {
@@ -1540,7 +1629,7 @@ function listaRenderRuta() {
         items.map(function(i) {
           var nom = i.nombre.length > 28 ? i.nombre.substring(0, 28) + '…' : i.nombre;
           return '<div class="ruta-item-lin">' +
-            '<span class="ruta-item-lin-nom">' + nom + '</span>' +
+            '<span class="ruta-item-lin-nom">' + esc(nom) + (i.detalle ? ' <span class="tk-sub">~' + i.detalle + '</span>' : '') + '</span>' +
             '<span class="ruta-item-lin-precio">' + formatearPrecio(i.precio) + '</span>' +
           '</div>';
         }).join('') +
@@ -1549,7 +1638,7 @@ function listaRenderRuta() {
   }).join('');
 
   if (sinPrecio.length > 0) {
-    html += '<div class="ruta-sin-datos">⚠ Sin datos: ' + sinPrecio.join(' · ') + '</div>';
+    html += '<div class="ruta-sin-datos">⚠ Sin precio: ' + esc(sinPrecio.join(' · ')) + '</div>';
   }
 
   html += '<div class="ruta-total-bar">' +
@@ -1602,7 +1691,7 @@ function renderModuloLista() {
       '<div class="ruta-box">' +
         '<div class="ruta-box-header">' +
           '<div class="ruta-box-title">Ruta sugerida</div>' +
-          '<div class="ruta-box-sub">Mejor precio conocido por tienda</div>' +
+          '<div class="ruta-box-sub">Dónde conviene cada cosa, con el último precio</div>' +
         '</div>' +
         '<div id="lista-ruta-cont">' +
           '<div class="ruta-vacia">Agrega ítems para ver la ruta óptima</div>' +
@@ -1835,6 +1924,7 @@ function editEscribir(datos, todos, nombreOriginal) {
     if (idx !== -1) Object.assign(arr[idx], datos);
   }
 
+  preciosInvalidar();
   editCerrar();
   // Re-renderizar la sección activa
   actualizarSeccion(tabActivo);
@@ -1849,6 +1939,7 @@ function editEliminar() {
   var arr = editTipo === 'tickets' ? TICKETS : CATALOGO;
   var idx = arr.findIndex(function(r) { return r._key === editRegistro._key; });
   if (idx !== -1) arr.splice(idx, 1);
+  preciosInvalidar();
   editCerrar();
   actualizarSeccion(tabActivo);
 }
@@ -2422,6 +2513,7 @@ function regConfirmar() {
     var key = 't_' + ts + '_' + i;
     TICKETS.push(ticketsNuevos[key]);
   });
+  preciosInvalidar();
 
   regCerrar();
   alert('✅ ' + regItems.length + ' ítems guardados en Firebase');
