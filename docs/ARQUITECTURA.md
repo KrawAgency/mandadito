@@ -114,15 +114,15 @@ catálogo podía llevar la misma clave que la fila equivocada, y la limpieza la
 borraba en la misma escritura. Se perdieron 6 filas; se repusieron con respaldo
 (`antes_reparar_catalogo_*.json`). `verificar.py` lo detecta desde ahora.
 
-**Hallazgos en la app, sin corregir todavía:**
+**Problemas de la app que se corrigieron en el upgrade:**
 
-- La lista busca por texto parcial: "Carne" da croquetas sabor carne y "Piña"
-  da espinaca ("es-pina-ca"). La ruta sugerida suma esos precios.
-- El mejor precio es el más bajo de la historia, no el vigente. En 40 de 120
-  pares producto-tienda comprados 2 o más veces, el último precio es más de 10%
-  mayor que ese mínimo.
-- El catálogo no actualiza el precio al volver a comprar (58 filas distintas a
-  la última compra, sin contar granel).
-- En Catálogo, el granel se ordena por importe pagado y no por kilo: el verde
-  cae en la tienda equivocada en 14 productos.
-- `sw.js` no guarda nada: sin señal la app no abre.
+| Problema | Ahora |
+|---|---|
+| "Carne" daba croquetas sabor carne y "Piña" daba espinaca | Palabras completas; lo general toma el producto que más se compra de los que empiezan así, y lo ambiguo pregunta |
+| El mejor precio era el mínimo histórico (40 de 120 casos con más de 10% de error) | Último precio con su fecha; los de más de 180 días (90 en fruta y verdura) no ganan si hay recientes |
+| El granel se comparaba por importe pagado | Por kilo; el estimado usa el peso que normalmente se compra |
+| Sin señal no abría | Copia de la app (`sw.js`) y de los datos en el teléfono |
+| Dos teléfonos se pisaban: cada cambio reescribía la lista completa | Se guarda por artículo, con cola para lo hecho sin señal |
+
+El precio de `catalogo/` se dejó como referencia y no se actualiza: la app usa
+los tickets, así que mantenerlo al día sería guardar lo mismo dos veces.

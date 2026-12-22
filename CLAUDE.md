@@ -32,7 +32,7 @@ foto con el pipeline de `tools/`.
 | `catalogo/{id}` | Precio de referencia por producto **y tienda**; `codigo` si se conoce | `c0000`, `c_{...}` |
 | `codigos/{ean}` | Código de barras → producto canónico | EAN |
 | `equivalencias/{tienda}/{TEXTO}` | Texto tal como lo imprime la tienda → producto. `ambiguo: true` si el mismo texto se aprobó con dos productos (entonces manda el código) | texto normalizado |
-| `lista` | La lista del súper compartida | arreglo |
+| `lista/{clave}` | Un artículo de la lista compartida: `id`, `nombre`, `checked`, `orden`. Se escribe por artículo, nunca la lista completa | `i{id}` (los viejos, `0`, `1`…) |
 | `pipeline/pendientes`, `imagenes` | Tickets subidos que aún no guarda `aplicar.py`; fotos con los datos de pago tapados | id de la foto |
 | `pipeline/preguntas`, `respuestas` | Dudas por renglón (una por texto de ticket) y lo que contestó Fernando | `{tienda}__{TEXTO}` |
 | `archivo/{id}/...` | Lo que un ticket aprobado sustituyó (artículos y sesión viejos) | id de la foto |
@@ -40,17 +40,22 @@ foto con el pipeline de `tools/`.
 - El producto se identifica **por nombre** (así lo usa toda la app). Renombrar
   con "Modificar todos" no actualiza `codigos/` ni `equivalencias/`.
 - Granel: `cantidad` 1 y `precio` = importe pagado; peso y precio por kilo van en notas.
-- Las reglas de Firebase están abiertas (lectura y escritura sin login). Ver
-  `docs/ARQUITECTURA.md`.
+- Las reglas de Firebase están abiertas (lectura y escritura sin login). La app
+  y los scripts ya saben identificarse; los pasos para cerrarlas están en
+  `docs/SEGURIDAD.md`. La clave de servicio nunca va en el repo.
 
 ## Mapa de `index.html`
 
 Buscar por el encabezado `// ═══` de cada módulo (los números de línea cambian):
 
-- `<script type="module">`: inicializa Firebase y expone `_fbGet`, `_fbWrite` (set de un nodo; `null` borra), `_fbSet`/`_fbListen` (lista).
+- `<script type="module">`: inicializa Firebase y expone `_fbGet`, `_fbWrite` (set de un nodo; `null` borra), `_fbListen` (lista), `_fbConexion`, y la cuenta de Google (`_fbEntrar`, `_fbSalir`, `_fbUsuario`).
 - Diseño: paleta del logo en `:root` (crema, naranja `--accent`, café) y paleta oscura en `@media (prefers-color-scheme: dark)` y `:root[data-theme="dark"]`; el botón 🌙/☀️ guarda la elección en `localStorage` (`tema`). Las imágenes que cambian por modo llevan `solo-claro` / `solo-oscuro`, tipografía Nunito, logo en `logo-icono.png` y `logo-texto.png` (recortes de `logo-completo.png`). Las vistas de Tickets, Catálogo y Resumen son tarjetas, no tablas.
 - `CONFIGURACIÓN DE TIENDAS`: `CONFIG_TIENDAS` (clave, etiqueta, color). Una tienda nueva se agrega aquí y en `tools/comun.py` (`TIENDAS`).
-- `CARGA DE DATOS`: `cargarDatos()` llena `TICKETS`, `CATALOGO`, `SESIONES` y los ordena por fecha (`fechaISO`).
+- `CARGA DE DATOS`: `cargarDatos()` llena `TICKETS`, `CATALOGO`, `SESIONES` y los ordena por fecha (`fechaISO`). Guarda una copia en `localStorage` para abrir al instante y sin señal. Después de cambiar esos arreglos en memoria hay que llamar `datosCambiaron()`.
+- `PRECIOS VIGENTES`: `indicePrecios()` es la única fuente de precios de toda la app: el **último** precio por producto y tienda, por kilo si es a granel; el catálogo solo cuenta donde no hay tickets. `preciosDe()` ordena por conveniencia y `listaResolver()` decide qué producto es lo escrito en la lista.
+- `HISTORIAL DE PRECIOS`: `historialAbrir(producto)` y los cambios recientes de Resumen.
+- `CONEXIÓN` y `CUENTA`: aviso sin señal, `haySenal()` antes de editar registros, y pantalla de entrada cuando Firebase niega el acceso.
+- `sw.js`: guarda la app en el teléfono. Al cambiar su lista de archivos, subir `VERSION`.
 - `CONSTRUCCIÓN DE LA UI`: tablas, `SECCIONES` (pestañas), `actualizarSeccion`, `navegar`.
 - `MÓDULO: LISTA DE COMPRAS`, `PICKER DE CATÁLOGO`, `EDICIÓN DE REGISTROS` (`editEscribir` combina con el registro original para no perder campos), `REGISTRO DE TICKET` (captura manual por JSON).
 - `MÓDULO: DUDAS`: preguntas por renglón (`dudasRender`, `dudaResponder`); escribe `pipeline/respuestas`.
@@ -67,7 +72,8 @@ El flujo completo, con las trampas por tienda, está en el skill `tickets-mandad
 4. `python tools/subir.py`, y luego `--subir`: a `pipeline/pendientes`, con las imágenes tapadas (revisarlas en las hojas de contacto de `hojas/`).
 5. `python tools/aplicar.py`, y luego `--escribir`: respaldo y guarda cada ticket tal cual (sin aprobación por ticket), sustituyendo lo capturado antes de ese día. Los renglones con `preguntar` se vuelven una pregunta por texto en `pipeline/preguntas`; las respuestas de la pestaña Dudas (`pipeline/respuestas`) se aplican en la siguiente corrida. `--purgar-descartados` limpia lo descartado.
 6. `python tools/responder.py`: lista las dudas y guarda respuestas dadas en el chat, como la pestaña Dudas.
-7. `python tools/verificar.py`: revisa que la base esté sana (solo lectura). Correrlo al final de cada lote.
+7. `python tools/unificar_nombres.py`: junta productos repetidos con distinto nombre (prueba primero; `--escribir` respalda y archiva).
+8. `python tools/verificar.py`: revisa que la base esté sana (solo lectura). Correrlo al final de cada lote.
 
 `tools/limpiar_historico.py` fue un arreglo de una sola vez de los datos viejos
 (ya aplicado el 2026-10-28; correrlo otra vez no cambia nada).

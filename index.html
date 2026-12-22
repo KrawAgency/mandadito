@@ -1640,7 +1640,7 @@ function pickerGetEmoji(categoria) {
 
 function pickerProductosUnicos() {
   var vistos = {};
-  CATALOGO.forEach(function(p) {
+  CATALOGO.concat(TICKETS).forEach(function(p) {
     var key = p.producto.trim().toLowerCase();
     if (!vistos[key]) vistos[key] = p;
   });
@@ -2869,14 +2869,16 @@ function regConfirmar() {
   // Escribir sesión si es ticket (no observación)
   if (regMeta.tipo !== 'observacion' && total > 0) {
     var cfg = CONFIG_TIENDAS[tienda] || {};
-    window._fbWrite('sesiones/s_' + ts, {
+    var sesion = {
       tienda:           tienda,
       etiquetaOriginal: cfg.etiqueta || tienda,
       fecha:            fecha,
       total:            total,
       ahorro:           ahorro,
       notas:            notas || regItems.length + ' artículos',
-    });
+    };
+    window._fbWrite('sesiones/s_' + ts, sesion);
+    SESIONES.unshift(Object.assign({ _key: 's_' + ts }, sesion));
   }
 
   // Actualizar variables locales
@@ -2886,8 +2888,10 @@ function regConfirmar() {
   });
   datosCambiaron();
 
+  var guardados = regItems.length;   // regCerrar() vacía regItems
   regCerrar();
-  alert('✅ ' + regItems.length + ' ítems guardados en Firebase');
+  alert('✅ ' + guardados + (guardados === 1 ? ' artículo guardado' : ' artículos guardados'));
+  actualizarSeccion(tabActivo);
 }
 
 function regCerrar() {
