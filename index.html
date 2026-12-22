@@ -2115,6 +2115,7 @@ function editGuardar() {
   var datos         = editRecopilarDatos();
   var nombreOriginal = editRegistro.producto;
   var nombreNuevo    = datos.producto;
+  if (!nombreNuevo) { toast('Falta el nombre del producto'); return; }
   var cambioNombre   = nombreOriginal !== nombreNuevo;
 
   if (cambioNombre) {
@@ -2157,18 +2158,19 @@ function editEscribir(datos, todos, nombreOriginal) {
     // Batch update — todos los registros con nombreOriginal
     TICKETS.forEach(function(t) {
       if (t.producto === nombreOriginal) {
-        var p = Object.assign({}, t, { producto: datos.producto });
+        // El que se está corrigiendo lleva también sus demás cambios
+        Object.assign(t, editTipo === 'tickets' && t._key === key ? datos : { producto: datos.producto });
+        var p = Object.assign({}, t);
         delete p._key;
         nodoEscribir('tickets/' + t._key, p);
-        t.producto = datos.producto; // actualizar en memoria
       }
     });
     CATALOGO.forEach(function(c) {
       if (c.producto === nombreOriginal) {
-        var p = Object.assign({}, c, { producto: datos.producto });
+        Object.assign(c, editTipo === 'catalogo' && c._key === key ? datos : { producto: datos.producto });
+        var p = Object.assign({}, c);
         delete p._key;
         nodoEscribir('catalogo/' + c._key, p);
-        c.producto = datos.producto;
       }
     });
   } else {
