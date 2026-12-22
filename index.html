@@ -2343,14 +2343,18 @@ function regConfirmarNuevo(itemIdx) {
     inputs[0].value = nombre;
     inputs[1].value = cat;
     if (inputs[3]) inputs[3].value = subcat;
-    el.classList.remove('ambiguo');
-    var badge = el.querySelector('.reg-item-badge');
-    if (badge) { badge.textContent = 'Listo'; badge.className = 'reg-item-badge alta'; }
-    var btnId = el.querySelector('.reg-item-resolver');
-    if (btnId) btnId.remove();
+    regMarcarListo(el);
   }
 
   regRefreshFooter();
+}
+
+function regMarcarListo(el) {
+  el.classList.remove('ambiguo');
+  var badge = el.querySelector('.reg-item-badge');
+  if (badge) { badge.textContent = 'Listo'; badge.className = 'reg-item-badge alta'; }
+  var btnId = el.querySelector('.reg-item-resolver');
+  if (btnId) btnId.remove();
 }
   
 function regSeleccionarProducto(itemIdx, acIdx) {
@@ -2368,6 +2372,7 @@ function regSeleccionarProducto(itemIdx, acIdx) {
     el.querySelectorAll('input')[0].value = prod.producto;
     el.querySelectorAll('input')[1].value = prod.categoria;
     el.querySelectorAll('input')[3].value = prod.subcategoria || '';
+    regMarcarListo(el);
   }
   var dd = document.getElementById('reg-ac-' + itemIdx);
   if (dd) dd.style.display = 'none';
@@ -2472,7 +2477,7 @@ function regRefreshPicker() {
 function regConfirmarPicker() {
   if (pickerSeleccionados.length === 0 || regPickerIdx === null) return;
   var nombreElegido = pickerSeleccionados[0];
-  var prod = CATALOGO.find(function(p) { return p.producto === nombreElegido; });
+  var prod = pickerProductosUnicos().find(function(p) { return p.producto === nombreElegido; });
   if (prod && regItems[regPickerIdx]) {
     regItems[regPickerIdx].producto     = prod.producto;
     regItems[regPickerIdx].categoria    = prod.categoria;
