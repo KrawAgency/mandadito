@@ -1396,13 +1396,23 @@ function palabrasDe(texto) {
   });
 }
 
-// Buscadores: cada palabra escrita debe ser el inicio de una palabra del texto.
-// Así "piña" ya no encuentra "espinaca".
+// Una palabra y su plural o singular: manzana/manzanas, limon/limones, nuez/nueces
+function conPlural(p) {
+  if (p.length < 2 || PALABRAS_VACIAS.indexOf(p) !== -1) return [p];
+  if (/ces$/.test(p)) return [p, p.replace(/ces$/, 'z')];
+  if (/z$/.test(p))   return [p, p.replace(/z$/, 'ces')];
+  return [p, p + (/[aeiou]$/.test(p) ? 's' : 'es')];
+}
+
+// Buscadores: cada palabra escrita debe ser el inicio de una palabra del texto,
+// en singular o plural. Así "piña" ya no encuentra "espinaca".
 function coincide(texto, consulta) {
   var enTexto = listaNormalizar(texto).split(/[^a-z0-9]+/);
   return listaNormalizar(consulta).split(/[^a-z0-9]+/).filter(Boolean).every(function(q) {
     return enTexto.some(function(p) {
-      return p.indexOf(q) === 0 || sinonimosDe(p).some(function(s) { return s.indexOf(q) === 0; });
+      return [p].concat(sinonimosDe(p)).some(function(s) {
+        return conPlural(s).some(function(f) { return f.indexOf(q) === 0; });
+      });
     });
   });
 }
