@@ -626,6 +626,11 @@ function datosPoner(raw) {
   TICKETS  = filas(raw.tickets, 'producto');
   CATALOGO = filas(raw.catalogo, 'producto');
   SESIONES = filas(raw.sesiones, 'tienda');
+  datosOrdenar();
+  preciosInvalidar();
+}
+
+function datosOrdenar() {
   // Lo más reciente primero. Las fechas vienen como DD/MM/AAAA y
   // compararlas como texto las desordenaba.
   TICKETS.sort(function(a, b) {
@@ -633,7 +638,6 @@ function datosPoner(raw) {
       (a.sesion || a.tienda).localeCompare(b.sesion || b.tienda);
   });
   SESIONES.sort(function(a, b) { return fechaISO(b.fecha).localeCompare(fechaISO(a.fecha)); });
-  preciosInvalidar();
 }
 
 // Lo que se guarda en este teléfono, para abrir sin señal
@@ -2886,6 +2890,7 @@ function regConfirmar() {
     var key = 't_' + ts + '_' + i;
     TICKETS.push(Object.assign({ _key: key }, ticketsNuevos[key]));
   });
+  datosOrdenar();
   datosCambiaron();
 
   var guardados = regItems.length;   // regCerrar() vacía regItems
