@@ -235,6 +235,9 @@ def armar_respuesta(qid, q, r, datos):
     # Filas de catálogo que la lectura creó para el nombre que resultó equivocado
     restantes = {v["producto"] for k, v in tickets.items() if f"tickets/{k}" not in cambios}
     for k, c in catalogo.items():
+        # La fila nueva puede reusar la clave de la equivocada: esa ya quedó corregida
+        if cambios.get(f"catalogo/{k}"):
+            continue
         if c["producto"] in viejos and c["producto"] not in restantes and k.startswith("c_") \
                 and (r.get("quitar") or c["producto"] != r.get("producto")):
             cambios[f"catalogo/{k}"] = None

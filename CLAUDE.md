@@ -59,12 +59,15 @@ Buscar por el encabezado `// ═══` de cada módulo (los números de línea 
 
 Python con librería estándar más Pillow. Carpeta de trabajo: `C:\dev\mandadito-proceso`
 (fuera del repo; ahí quedan manifiesto, borradores, revisión, imágenes y respaldos).
+El flujo completo, con las trampas por tienda, está en el skill `tickets-mandadito`.
 
 1. `python tools/preparar.py`: fotos nuevas de `C:\GoogleDrive\Tickets-compras`, con `exif_transpose`, a 1568 px, y las agrupa por cercanía (menos de 3 min).
-2. `python tools/contexto.py`, y luego extraer con Claude Code siguiendo `tools/prompt-extraccion.md`: un `borradores/{id}.json` por ticket, por tandas de ~10 grupos (anotar en `tandas.md`).
-3. `python tools/revisar.py`: fecha, tienda, suma contra el total, precio por pieza, privacidad, nombres nuevos parecidos a existentes y duplicados contra `sesiones/`. Escribe `revision.json`.
-4. `python tools/subir.py`, y luego `--subir`: a `pipeline/pendientes`, con las imágenes tapadas (revisarlas en `subidas/`).
+2. `python tools/contexto.py`, y luego extraer con Claude Code siguiendo `tools/prompt-extraccion.md`: un `borradores/{id}.json` por ticket, por tandas de ~10 grupos (anotar en `tandas.md`). `tools/borrador.py` arma el JSON: resuelve productos conocidos, calcula precios y comprueba la suma.
+3. `python tools/revisar.py`: fecha, tienda, suma contra el total, precio por pieza, privacidad, nombres nuevos parecidos a existentes y duplicados contra `sesiones/`. Escribe `revision.json`. Solo mira lo no subido; `--todo` revisa también los lotes anteriores.
+4. `python tools/subir.py`, y luego `--subir`: a `pipeline/pendientes`, con las imágenes tapadas (revisarlas en las hojas de contacto de `hojas/`).
 5. `python tools/aplicar.py`, y luego `--escribir`: respaldo y guarda cada ticket tal cual (sin aprobación por ticket), sustituyendo lo capturado antes de ese día. Los renglones con `preguntar` se vuelven una pregunta por texto en `pipeline/preguntas`; las respuestas de la pestaña Dudas (`pipeline/respuestas`) se aplican en la siguiente corrida. `--purgar-descartados` limpia lo descartado.
+6. `python tools/responder.py`: lista las dudas y guarda respuestas dadas en el chat, como la pestaña Dudas.
+7. `python tools/verificar.py`: revisa que la base esté sana (solo lectura). Correrlo al final de cada lote.
 
 `tools/limpiar_historico.py` fue un arreglo de una sola vez de los datos viejos
 (ya aplicado el 2026-10-28; correrlo otra vez no cambia nada).

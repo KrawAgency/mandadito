@@ -24,17 +24,19 @@ Qué revisa:
     esa sesión y los sueltos (sin sesión) de la misma tienda y fecha.
 
 Uso:
-    python revisar.py
+    python revisar.py            (solo lo que no se ha subido)
+    python revisar.py --todo     (también los lotes anteriores)
 """
 
 import difflib
 import json
 import re
+import sys
 from collections import defaultdict
 from datetime import date
 
-from comun import (PROCESO, TIENDAS, a_firebase, a_iso, clave_producto,
-                   get, guardar_json)
+from comun import (PROCESO, TIENDAS, a_firebase, a_iso, cargar_json,
+                   clave_producto, get, guardar_json)
 from contexto import cargar as cargar_contexto, candidatos, resolver
 
 BORRADORES = PROCESO / "borradores"
@@ -160,6 +162,11 @@ def main():
     sesiones = get("sesiones") or {}
     tickets = get("tickets") or {}
     borradores = sorted(BORRADORES.glob("*.json"))
+    if "--todo" not in sys.argv:
+        # Los lotes ya guardados solo meten ruido (salen como "ya registrados")
+        subidos = cargar_json(PROCESO / "subidos.json", {})
+        borradores = [p for p in borradores
+                      if p.stem.replace("(", "").replace(")", "") not in subidos]
 
     revision = []
     nuevos_lote = defaultdict(int)

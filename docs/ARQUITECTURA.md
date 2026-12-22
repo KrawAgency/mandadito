@@ -90,7 +90,7 @@ total pagado.
 ## Pendiente (decisiones de Fernando)
 
 1. ~~Publicar la rama `pipeline-tickets` en `main`~~ (hecho el 2026-10-28).
-2. **Contestar las dudas** de la pestaña Dudas y correr `aplicar.py --escribir`.
+2. ~~Contestar las dudas~~ (hecho el 2026-12-22; 0 abiertas).
    Quedaron guardados también los tickets que no son súper: pintura en Costco
    (3 tickets), la renovación de la membresía (en el ticket del 21/09),
    papelería, farmacia, Oxxo, GoMart y la dulcería Del Sol. Se pueden borrar
@@ -103,3 +103,26 @@ total pagado.
    puede encadenar como `orquestar.py` de NutriLog cuando el flujo se estabilice.
 5. **Reinstalar la PWA** en los dos celulares desde la URL nueva (pendiente
    desde el cambio de nombre).
+
+## Lote y revisión del 2026-12-22
+
+22 fotos → 19 tickets y 156 artículos. Quedan 81 sesiones; todas cuadran salvo
+Walmart 05/01/2026, por un accesorio devuelto que no se cuenta.
+
+**Error corregido en `aplicar.py`.** Al contestar una duda, la fila nueva del
+catálogo podía llevar la misma clave que la fila equivocada, y la limpieza la
+borraba en la misma escritura. Se perdieron 6 filas; se repusieron con respaldo
+(`antes_reparar_catalogo_*.json`). `verificar.py` lo detecta desde ahora.
+
+**Hallazgos en la app, sin corregir todavía:**
+
+- La lista busca por texto parcial: "Carne" da croquetas sabor carne y "Piña"
+  da espinaca ("es-pina-ca"). La ruta sugerida suma esos precios.
+- El mejor precio es el más bajo de la historia, no el vigente. En 40 de 120
+  pares producto-tienda comprados 2 o más veces, el último precio es más de 10%
+  mayor que ese mínimo.
+- El catálogo no actualiza el precio al volver a comprar (58 filas distintas a
+  la última compra, sin contar granel).
+- En Catálogo, el granel se ordena por importe pagado y no por kilo: el verde
+  cae en la tienda equivocada en 14 productos.
+- `sw.js` no guarda nada: sin señal la app no abre.

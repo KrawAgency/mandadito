@@ -36,6 +36,7 @@ REVISION = PROCESO / "revision.json"
 SUBIDOS = PROCESO / "subidos.json"
 REDUCIDAS = PROCESO / "reducidas"
 SUBIDAS = PROCESO / "subidas"
+HOJAS = PROCESO / "hojas"
 
 LADO_MAX = 1000
 
@@ -73,6 +74,21 @@ def imagen_tapada(foto, bandas, giro):
         return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
+def hojas_contacto(fotos, por_hoja=5):
+    """Junta las fotos tapadas de 5 en 5 para revisar la privacidad de un vistazo."""
+    HOJAS.mkdir(parents=True, exist_ok=True)
+    for vieja in HOJAS.glob("hoja_*.jpg"):
+        vieja.unlink()
+    for n in range(0, len(fotos), por_hoja):
+        ims = [Image.open(SUBIDAS / f) for f in fotos[n:n + por_hoja]]
+        hoja = Image.new("RGB", (sum(i.width for i in ims), max(i.height for i in ims)))
+        x = 0
+        for i in ims:
+            hoja.paste(i, (x, 0))
+            x += i.width
+        hoja.save(HOJAS / f"hoja_{n // por_hoja + 1}.jpg", quality=85)
+
+
 def sin_nulos(d):
     return {k: v for k, v in d.items() if v not in (None, "", [], {})}
 
@@ -90,6 +106,7 @@ def main():
         print("MODO PRUEBA - no se escribe nada en Firebase. Usa --subir.\n")
 
     n_sub = n_ya = n_prob = 0
+    tapadas = []
     for t in revision:
         id_ = id_firebase(t["id"])
         if id_ in subidos:
@@ -105,6 +122,7 @@ def main():
         pendiente["subido_en"] = datetime.now().isoformat(timespec="seconds")
         imagenes = [imagen_tapada(f, (t.get("ocultar") or {}).get(f), (t.get("rotar") or {}).get(f))
                     for f in t["fotos"]]
+        tapadas += t["fotos"]
         kb = sum(len(i) for i in imagenes) * 3 // 4 // 1024
 
         marca = " [ya registrado]" if t.get("duplicadoDe") else ""
@@ -124,7 +142,9 @@ def main():
 
     verbo = "Subidos" if modo_subir else "Subirían"
     print(f"\n{verbo}: {n_sub}   Ya subidos antes: {n_ya}   Con problemas: {n_prob}")
-    print(f"Imágenes tapadas para revisar a ojo: {SUBIDAS}")
+    if not modo_subir and tapadas:
+        hojas_contacto(tapadas)
+        print(f"Revisa a ojo que no se vea ningún dato de pago: {HOJAS}")
 
 
 if __name__ == "__main__":
