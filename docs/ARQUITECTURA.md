@@ -96,9 +96,8 @@ total pagado.
    papelería, farmacia, Oxxo, GoMart y la dulcería Del Sol. Se pueden borrar
    desde Tickets si no deben contar.
 3. **Reglas de Firebase abiertas.** Cualquiera con la URL puede leer y
-   escribir. Lo recomendable es Firebase Auth con Google para los dos
-   celulares y reglas `auth != null`. Cambia la app y los scripts (que hoy
-   escriben por REST sin token), así que queda como tarea aparte.
+   escribir. La app y los scripts ya saben identificarse (2026-12-22); faltan
+   los pasos en la consola, en `docs/SEGURIDAD.md`.
 4. **Correr el pipeline cada cierto tiempo.** Hoy es manual en Claude Code. Se
    puede encadenar como `orquestar.py` de NutriLog cuando el flujo se estabilice.
 5. **Reinstalar la PWA** en los dos celulares desde la URL nueva (pendiente
@@ -126,3 +125,29 @@ borraba en la misma escritura. Se perdieron 6 filas; se repusieron con respaldo
 
 El precio de `catalogo/` se dejó como referencia y no se actualiza: la app usa
 los tickets, así que mantenerlo al día sería guardar lo mismo dos veces.
+
+## Rediseño de la interfaz (2026-12-22)
+
+Lo que se midió en un celular de 375 px y cómo quedó:
+
+| Problema | Ahora |
+|---|---|
+| El círculo para tachar medía 17 px, pegado a botones que borraban sin deshacer | Área de 54 px de ancho; quitar está en la ventana del producto y se puede deshacer |
+| Textos con contraste de 2.7 a 4.2 | Mínimo 4.5 en claro y oscuro |
+| Media pantalla antes del primer producto y seis pestañas | Cuatro secciones; lo demás, en el menú ☰ |
+| El botón atrás cerraba la app | Cierra la ventana de arriba o regresa a la sección anterior |
+| Resumen abría con el gasto de todo el periodo | Abre con el mes y se cambia tocando la gráfica |
+
+Al terminar de probarlo salieron cinco errores más, ya corregidos:
+
+- **Se perdía el precio corregido.** Si al editar se cambiaban nombre y precio, y
+  se elegía cambiar el nombre en todos, solo se guardaba el nombre. Venía de antes.
+- **Arrastrar pisaba al otro teléfono.** Se guardaba la lista como estaba al
+  empezar a mover: lo quitado mientras tanto regresaba.
+- **Registro a mano:** 12 productos que solo están en `tickets/` se podían elegir,
+  pero no se asignaban.
+- **Dudas** ordenaba las fechas como texto y no avisaba en Tickets si ya estaba abierta.
+- **Mantener presionado** un producto podía seleccionar el texto en vez de moverlo.
+
+Probado con una copia de la base (claro, oscuro, sin señal, arrastre con toques
+simulados) y leyendo la base real. Falta usarlo en un celular de verdad.

@@ -8,8 +8,8 @@ orden**, para que nadie se quede fuera. Hasta el paso 5 todo sigue funcionando i
    Authentication → Sign-in method → Google → Enable → Save.
 2. **Autorizar el sitio.** Authentication → Settings → Authorized domains →
    Add domain: `krawagency.github.io`.
-3. **Entrar en los dos teléfonos.** En la app: Guía → Cuenta → Entrar con Google.
-   Debe decir "Entraste como …".
+3. **Entrar en los dos teléfonos.** En la app: menú ☰ → Entrar con Google.
+   Al volver a abrir el menú debe decir "Salir de la cuenta" con el correo.
 4. **Clave para la laptop.** Project settings → Service accounts → Generate new
    private key. Guardar el archivo como `C:\dev\mandadito-proceso\clave-firebase.json`.
    Da acceso total a la base: no se comparte, no se sube a GitHub ni a Drive.
