@@ -151,3 +151,19 @@ Al terminar de probarlo salieron cinco errores más, ya corregidos:
 
 Probado con una copia de la base (claro, oscuro, sin señal, arrastre con toques
 simulados) y leyendo la base real. Falta usarlo en un celular de verdad.
+
+## Cierre del 2026-12-22
+
+- **Publicado en `main`** el upgrade y el rediseño (39f925a). En Chrome la versión
+  pública se instala y abre sin red con la lista y los precios guardados.
+- **Nombres repetidos:** `unificar_nombres.py --escribir` unificó 23 nombres y
+  archivó 29 filas de catálogo en `archivo/unificar_20261222/`; quedan 465. Ningún
+  precio, cantidad ni total cambió. Respaldo: `antes_unificar_20261222_153913.json`.
+
+**Pendiente de Fernando:**
+
+1. Cerrar la base (`docs/SEGURIDAD.md`).
+2. Abrir y probar la versión nueva en los dos celulares.
+3. Decir si son lo mismo: Papa Blanca Alpha/E y a granel, Huevo San Juan y el
+   blanco de 30 piezas, Manzana Roja Mediana y a granel. Se juntan con
+   `unificar_nombres.py --incluir papa,huevo,manzana` (solo los que confirme).

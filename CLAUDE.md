@@ -23,6 +23,7 @@ foto con el pipeline de `tools/`.
   un input (pierde el foco); cuidado con reglas CSS duplicadas que pisan la
   visibilidad de las pestañas.
 - Probar en una copia: la app en `localhost` lee y **escribe en la base real**.
+- El modo sin señal del sitio publicado se prueba en Chrome: el navegador integrado de Claude no registra `sw.js` ahí, y no es error de la app.
 
 ## Datos (Firebase)
 
