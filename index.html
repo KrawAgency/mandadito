@@ -416,6 +416,20 @@
   .cat-precio { display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:13.5px; cursor:pointer; padding:3px 0; }
   .cat-precio b { font-weight:900; }
   .cat-mejor b { color:var(--green); }
+  .cambio { font-size:12px; font-weight:800; white-space:nowrap; }
+  .cambio.sube { color:var(--red); }
+  .cambio.baja { color:var(--green); }
+  .hist-consejo { background:var(--surface2); border-radius:12px; padding:12px 14px; font-size:14.5px; line-height:1.45; }
+  .hist-tienda { border-bottom:1px solid var(--border); padding:6px 0 10px; }
+  .hist-cab { display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:15px; }
+  .hist-cab > span:last-child { white-space:nowrap; }
+  .hist-svg { display:block; width:100%; max-width:420px; margin-top:6px; overflow:visible; touch-action:pan-y; }
+  .hist-svg polyline { fill:none; stroke:var(--accent); stroke-width:2; stroke-linejoin:round; stroke-linecap:round; }
+  .hist-base { stroke:var(--border); stroke-width:1; }
+  .hist-punto { fill:var(--accent); stroke:var(--surface); stroke-width:2; }
+  .hist-toque { fill:transparent; cursor:pointer; }
+  .hist-dicho { font-size:12.5px; color:var(--text2); margin-top:4px; min-height:17px; }
+  .litem-hist { background:none; border:none; color:var(--accent-dark); font-size:13px; font-weight:800; padding:8px 0 2px; cursor:pointer; }
   .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px; padding:14px 14px 0; }
   .stat { background:var(--surface2); border-radius:14px; padding:12px 14px; }
   .stat-label { font-size:12px; color:var(--text2); font-weight:700; }
@@ -544,7 +558,8 @@ const GUIA = [
   { pregunta: '❓ Dudas', respuesta: 'Solo cuando un renglón puede ser varias cosas (¿MILANESA de pollo o de res?) te pregunta ahí. Un toque y listo; la respuesta se aprende para la próxima.' },
   { pregunta: '🛒 Lista', respuesta: 'La lista compartida; también abre sin señal. Cada producto muestra su último precio en la tienda donde conviene. Si escribes algo general (Aguacate), toma el que más compran; tócalo para elegir otro.' },
   { pregunta: '🔒 Datos de pago', respuesta: 'No se guardan tarjeta, afiliación, autorización ni RFC, y esa parte de la foto se tapa antes de subirla.' },
-  { pregunta: '✏️ Corregir', respuesta: 'Toca cualquier artículo en Tickets o Catálogo para editarlo.' },
+  { pregunta: '✏️ Corregir', respuesta: 'Toca un artículo en Tickets, o un precio dentro del historial del producto, para editarlo.' },
+  { pregunta: '📈 Historial', respuesta: 'Toca un producto en Catálogo para ver cómo ha cambiado su precio en cada tienda y dónde conviene hoy. En Resumen están los que más subieron y bajaron.' },
 ];
 
 // ══════════════════════════════════════════════════════════════
@@ -838,19 +853,161 @@ function renderTablaCatalogo(filtroTexto, filtroTienda) {
     }
     var filas = preciosDe(p);
     var precios = filas.map(function(t, i) {
-      var h = t.historial[t.historial.length - 1];
-      var abrir = h ? "'tickets','" + h.key + "'" : "'catalogo','" + t.catalogo._key + "'";
       var pres = t.presentacion && !/^(—|kg|pza|pieza)$/i.test(t.presentacion) ? esc(t.presentacion) + ' · ' : '';
-      return '<div class="cat-precio' + (i === 0 && filas.length > 1 ? ' cat-mejor' : '') + '" onclick="editAbrirPorKey(' + abrir + ')">' +
+      return '<div class="cat-precio' + (i === 0 && filas.length > 1 ? ' cat-mejor' : '') + '">' +
         '<span>' + renderBadgeTienda(t.tienda) + ' <span class="tk-sub">' + pres + haceCuanto(t.fecha) + (t.sinPeso ? ' · sin peso' : '') + '</span></span>' +
         '<b>' + precioConUnidad(t) + '</b>' +
       '</div>';
     }).join('');
-    return encabezado + '<div class="cat-card"><div class="cat-nombre">' + esc(p.producto) + '</div>' +
+    return encabezado + '<div class="cat-card" style="cursor:pointer" data-p="' + esc(p.producto) + '" onclick="historialAbrir(this.dataset.p)">' +
+      '<div class="cat-nombre">' + esc(p.producto) + '</div>' +
       '<div class="cat-precios">' + precios + '</div></div>';
   }).join('');
 
   return { conteo: productos.length, html: '<div class="tk-lista">' + (html || '<div class="vacio">Nada con ese filtro.</div>') + '</div>' };
+}
+
+// ── HISTORIAL DE PRECIOS ─────────────────────────────────────
+
+// Cambio contra la compra anterior en la misma tienda: { antes, ahora, pct } o null
+function cambioPrecio(t) {
+  var h = t.historial.filter(function(x) { return !x.visto && x.porKilo === t.porKilo; });
+  if (h.length < 2) return null;
+  var a = h[h.length - 2], b = h[h.length - 1];
+  return { antes: a.precio, ahora: b.precio, pct: Math.round((b.precio / a.precio - 1) * 100), fecha: b.fecha };
+}
+
+function cambioHTML(c) {
+  if (!c || Math.abs(c.pct) < 1) return '';
+  var subio = c.pct > 0;
+  return '<span class="cambio ' + (subio ? 'sube' : 'baja') + '">' + (subio ? '▲ subió ' : '▼ bajó ') + Math.abs(c.pct) + '%</span>';
+}
+
+// Línea de precios de una tienda. Todas las del mismo producto comparten
+// fechas y escala, para poder compararlas entre sí.
+function historialLinea(puntos, r) {
+  var W = 320, H = 64, M = 9;
+  function x(p) { return r.t1 === r.t0 ? W / 2 : M + (new Date(p.fecha) - r.t0) / (r.t1 - r.t0) * (W - 2 * M); }
+  function y(p) { return r.max === r.min ? H / 2 : H - M - (p.precio - r.min) / (r.max - r.min) * (H - 2 * M); }
+  var u = puntos[puntos.length - 1];
+  return '<svg class="hist-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Precio de ' + formatearPrecio(puntos[0].precio) + ' a ' + formatearPrecio(u.precio) + '">' +
+    '<line x1="' + M + '" x2="' + (W - M) + '" y1="' + (H - 1) + '" y2="' + (H - 1) + '" class="hist-base"/>' +
+    '<polyline points="' + puntos.map(function(p) { return x(p).toFixed(1) + ',' + y(p).toFixed(1); }).join(' ') + '"/>' +
+    puntos.map(function(p) {
+      return '<circle class="hist-punto" cx="' + x(p).toFixed(1) + '" cy="' + y(p).toFixed(1) + '" r="' + (p === u ? 4.5 : 3.5) + '"/>' +
+        '<circle class="hist-toque" cx="' + x(p).toFixed(1) + '" cy="' + y(p).toFixed(1) + '" r="13" data-t="' + esc(precioConUnidad(p) + ' · ' + fechaBonita(p.fecha)) + '" onpointerenter="historialDecir(this)" onclick="historialDecir(this)"/>';
+    }).join('') + '</svg>';
+}
+
+function historialDecir(el) {
+  el.closest('.hist-tienda').querySelector('.hist-dicho').textContent = el.dataset.t;
+}
+
+function historialAbrir(nombre) {
+  var p = indicePrecios()[listaNormalizar(nombre).trim()];
+  if (!p) return;
+  var filas = preciosDe(p), mejor = filas[0];
+  // Solo se grafican precios comparables entre sí (todos por kilo o todos por pieza)
+  function serie(t) { return t.historial.filter(function(x) { return x.porKilo === t.porKilo && !t.sinPeso; }); }
+  var todos = filas.reduce(function(a, t) { return a.concat(serie(t)); }, []);
+  var r = {
+    min: Math.min.apply(null, todos.map(function(x) { return x.precio; })), max: Math.max.apply(null, todos.map(function(x) { return x.precio; })),
+    t0: Math.min.apply(null, todos.map(function(x) { return +new Date(x.fecha); })), t1: Math.max.apply(null, todos.map(function(x) { return +new Date(x.fecha); }))
+  };
+  var otra = filas.filter(function(t) { return t !== mejor && !t.sinPeso && !t.viejo; })[0];
+  var etiqueta = function(t) { return (CONFIG_TIENDAS[t.tienda] || {}).etiqueta || t.tienda; };
+  var consejo = '<b>' + esc(etiqueta(mejor)) + ' a ' + precioConUnidad(mejor) + '</b>, ' + haceCuanto(mejor.fecha) + '.' +
+    (mejor.viejo ? ' Es un precio viejo: puede haber cambiado.' : otra && otra.precio > mejor.precio
+      ? ' En ' + esc(etiqueta(otra)) + ' cuesta ' + Math.round((otra.precio / mejor.precio - 1) * 100) + '% más.' : '');
+
+  var tiendas = filas.map(function(t) {
+    var s = serie(t);
+    return '<div class="hist-tienda">' +
+      '<div class="hist-cab"><span>' + renderBadgeTienda(t.tienda) + ' <span class="tk-sub">' + haceCuanto(t.fecha) + '</span></span>' +
+        '<span>' + cambioHTML(cambioPrecio(t)) + ' <b>' + precioConUnidad(t) + '</b></span></div>' +
+      (s.length > 1 ? historialLinea(s, r) + '<div class="hist-dicho">' + s.length + ' precios · del ' + fechaBonita(s[0].fecha) + ' al ' + fechaBonita(s[s.length - 1].fecha) + '</div>' : '') +
+    '</div>';
+  }).join('');
+
+  var registros = [];
+  filas.forEach(function(t) {
+    t.historial.forEach(function(h) { registros.push({ h: h, tienda: t.tienda }); });
+    if (!t.historial.length && t.catalogo) registros.push({ h: { fecha: '', precio: t.precio, porKilo: t.porKilo, visto: true, key: t.catalogo._key }, tienda: t.tienda, catalogo: true });
+  });
+  registros.sort(function(a, b) { return b.h.fecha.localeCompare(a.h.fecha); });
+  var tabla = registros.map(function(x) {
+    return '<div class="tk-item" onclick="historialEditar(\'' + (x.catalogo ? 'catalogo' : 'tickets') + '\',\'' + x.h.key + '\')">' +
+      '<div><div class="tk-item-nombre">' + esc(etiqueta(x)) + '</div><div class="tk-item-det">' +
+        [x.h.fecha ? fechaBonita(x.h.fecha) : 'sin fecha', x.h.visto ? '👁️ visto, no comprado' : detalleGranel(x.h.notas) || x.h.presentacion].filter(Boolean).map(esc).join(' · ') + '</div></div>' +
+      '<div class="tk-item-precio">' + precioConUnidad(x.h) + '</div></div>';
+  }).join('');
+
+  var overlay = document.createElement('div');
+  overlay.className = 'edit-overlay';
+  overlay.id = 'hist-overlay';
+  overlay.onclick = function(e) { if (e.target === overlay) historialCerrar(); };
+  overlay.innerHTML = '<div class="edit-modal">' +
+    '<div class="edit-header"><div class="edit-title">' + esc(p.producto) + '</div>' +
+      '<button class="litem-remove" onclick="historialCerrar()" aria-label="Cerrar">×</button></div>' +
+    '<div class="edit-body">' +
+      '<div class="hist-consejo"><div class="stat-label">' + (filas.length > 1 ? 'Conviene hoy' : 'Último precio') + '</div>' + consejo + '</div>' +
+      tiendas +
+      '<div class="res-titulo" style="margin-top:6px">Todos los precios</div>' +
+      '<div class="tk-card" style="flex-shrink:0">' + tabla + '</div>' +
+      '<div class="tk-sub">Toca uno para corregirlo.</div>' +
+    '</div>' +
+    '<div class="edit-footer"><button class="edit-btn-cancel" onclick="historialCerrar()">Cerrar</button>' +
+      '<button class="edit-btn-save" data-p="' + esc(p.producto) + '" onclick="listaAgregarDesde(this.dataset.p)">＋ A la lista</button></div>' +
+  '</div>';
+  document.body.appendChild(overlay);
+}
+
+function historialCerrar() {
+  var o = document.getElementById('hist-overlay');
+  if (o) o.remove();
+}
+
+function historialEditar(tipo, key) {
+  historialCerrar();
+  editAbrirPorKey(tipo, key);
+}
+
+function listaAgregarDesde(nombre) {
+  var ya = listaItems.some(function(i) { return listaNormalizar(i.nombre) === listaNormalizar(nombre); });
+  if (!ya) listaNuevo(nombre);
+  historialCerrar();
+  toast(ya ? 'Ya estaba en la lista' : '✓ Agregado a la lista');
+  if (tabActivo === 'lista') listaPintar();
+}
+
+// Lo que cambió en la última compra (de los últimos 60 días)
+function cambiosRecientes() {
+  var idx = indicePrecios(), cambios = [];
+  Object.keys(idx).forEach(function(k) {
+    Object.keys(idx[k].tiendas).forEach(function(c) {
+      var ch = cambioPrecio(idx[k].tiendas[c]);
+      if (ch && Math.abs(ch.pct) >= 5 && diasDesde(ch.fecha) <= 60) {
+        cambios.push({ producto: idx[k].producto, tienda: c, porKilo: idx[k].tiendas[c].porKilo, c: ch });
+      }
+    });
+  });
+  return cambios.sort(function(a, b) { return b.c.pct - a.c.pct; });
+}
+
+function cambiosHTML() {
+  var todos = cambiosRecientes();
+  function lista(titulo, filas) {
+    if (!filas.length) return '';
+    return '<div class="res-bloque"><div class="res-titulo">' + titulo + '</div>' + filas.map(function(x) {
+      return '<div class="tk-item" style="padding:9px 0" data-p="' + esc(x.producto) + '" onclick="historialAbrir(this.dataset.p)">' +
+        '<div><div class="tk-item-nombre">' + esc(x.producto) + '</div><div class="tk-item-det">' + esc((CONFIG_TIENDAS[x.tienda] || {}).etiqueta || x.tienda) +
+          ' · ' + formatearPrecio(x.c.antes) + ' → ' + precioConUnidad({ precio: x.c.ahora, porKilo: x.porKilo }) + '</div></div>' +
+        '<div class="tk-item-precio">' + cambioHTML(x.c) + '</div></div>';
+    }).join('') + '</div>';
+  }
+  return lista('Lo que más subió', todos.filter(function(x) { return x.c.pct > 0; }).slice(0, 5)) +
+    lista('Lo que más bajó', todos.filter(function(x) { return x.c.pct < 0; }).reverse().slice(0, 5)) +
+    (todos.length ? '<div class="tk-sub" style="padding:0 14px 14px">Última compra contra la anterior en la misma tienda, en los últimos 60 días. Incluye promociones.</div>' : '');
 }
 
 // Resumen: cuánto se gasta, por mes y por tienda
@@ -883,7 +1040,7 @@ function renderTablaResumen() {
     '</div>' +
     '<div class="res-bloque"><div class="res-titulo">Por tienda</div>' +
       barras(porTienda, function(k) { return (CONFIG_TIENDAS[k] || {}).etiqueta || k; }, function(a, b) { return porTienda[b] - porTienda[a]; }) +
-    '</div>';
+    '</div>' + cambiosHTML();
 }
 
 // Renderiza la guía de uso
@@ -1694,7 +1851,7 @@ function listaItemHTML(item) {
             '<div class="lprecio-nota">' + haceCuanto(p.fecha) + (p.sinPeso ? ' · importe, sin peso' : p.viejo && p.fecha ? ' · puede haber cambiado' : '') + '</div>' +
           '</div>' +
         '</div>';
-      }).join('')
+      }).join('') + '<button class="litem-hist" data-p="' + esc(res.producto.producto) + '" onclick="historialAbrir(this.dataset.p)">Ver historial de precios</button>'
     : '<div class="litem-sin-precios">' + (res.opciones.length ? 'No sé cuál es. Elige uno para ver su precio:' : 'Sin datos de precio para este artículo todavía.') + '</div>';
   var otras = res.opciones.filter(function(o) { return o !== res.producto; });
   if (otras.length) {
